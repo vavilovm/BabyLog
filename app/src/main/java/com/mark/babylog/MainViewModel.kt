@@ -35,6 +35,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = babyApp.database.events()
     private val repository = babyApp.repository
     val profileLoaded = MutableStateFlow(false)
+    val nightWakeups: StateFlow<Map<Long, Int>?> =
+        babyApp.database
+            .nightWakeups()
+            .observeAll()
+            .map { nights -> nights.associate { it.eveningEpochDay to it.count } }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    fun adjustNightWakeups(eveningEpochDay: Long, delta: Int) = launchAction {
+        babyApp.database.nightWakeups().adjust(eveningEpochDay, delta)
+    }
+
     val profile =
         dao.observeProfile()
             .onEach { profileLoaded.value = true }

@@ -26,8 +26,9 @@ class SoundscapeTest {
                 }
             )
         val measured = manifest.getJSONArray("measurements")
-        assertEquals(6, soundscapes.map { it.id }.toSet().size)
-        assertEquals(6, measured.length())
+        assertEquals("soft", soundscapes.first().id)
+        assertEquals(7, soundscapes.map { it.id }.toSet().size)
+        assertEquals(7, measured.length())
         soundscapes.forEach { sound ->
             val report =
                 (0 until measured.length())
@@ -65,7 +66,8 @@ class SoundscapeTest {
             assertTrue(
                 report.getDouble("seam_max") < max(.002, 6 * report.getDouble("adjacent_delta_rms"))
             )
-            if (sound.id in setOf("rain", "fire", "ocean", "brook")) assertEquals(2, channels)
+            if (sound.id in setOf("soft", "rain", "fire", "ocean", "brook"))
+                assertEquals(2, channels)
             if (sound.id in setOf("rain", "fire", "ocean", "brook"))
                 assertTrue(frames.toDouble() / sampleRate > 100)
             val item = sound.mediaItem()

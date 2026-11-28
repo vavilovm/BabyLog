@@ -62,6 +62,10 @@ internal fun SoundscapeCreditsDialog(onDismiss: () -> Unit) {
                     HorizontalDivider()
                 }
                 Text(
+                    "Мягкий шум подготовлен из предоставленной записи.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Text(
                     "Белый и розовый шум созданы в BabyLog как шумовые сигналы; это отдельные варианты, без имитации звуков природы.",
                     style = MaterialTheme.typography.bodySmall,
                 )

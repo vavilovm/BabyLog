@@ -28,6 +28,7 @@ class SoundscapeService : MediaSessionService() {
                 setHandleAudioBecomingNoisy(true)
                 setWakeMode(C.WAKE_MODE_LOCAL)
                 repeatMode = Player.REPEAT_MODE_ONE
+                setMediaItem(soundscapes.first().mediaItem())
                 volume =
                     getSharedPreferences("soundscapes", MODE_PRIVATE)
                         .getFloat("volume", .25f)

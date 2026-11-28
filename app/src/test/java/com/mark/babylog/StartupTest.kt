@@ -47,7 +47,7 @@ class StartupTest {
         compose.onNodeWithContentDescription("Настройки").performClick()
         compose.onNodeWithText("Update app").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Готово").performClick()
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(3)
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
         compose.waitUntil(5_000) {
             compose
                 .onAllNodesWithContentDescription("сон 01:00 — 02:00", substring = true)

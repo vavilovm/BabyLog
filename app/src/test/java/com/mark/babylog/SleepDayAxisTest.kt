@@ -10,6 +10,20 @@ class SleepDayAxisTest {
     private val zone = ZoneId.of("Europe/Amsterdam")
 
     @Test
+    fun wakeupNightKeepsTheEveningDateAfterMidnight() {
+        val evening = LocalDate.of(2026, 10, 24)
+        fun at(date: LocalDate, hour: Int) =
+            date.atTime(hour, 0).atZone(zone).toInstant().toEpochMilli()
+
+        val next = evening.plusDays(1)
+        assertEquals(evening, currentNight(at(evening, 18), zone))
+        assertEquals(evening, currentNight(at(next, 0), zone))
+        assertEquals(evening, currentNight(at(next, 2), zone))
+        assertEquals(evening, currentNight(at(next, 17), zone))
+        assertEquals(next, currentNight(at(next, 18), zone))
+    }
+
+    @Test
     fun repeatedHourHasDistinctForwardCoordinates() {
         val axis = SleepDayAxis(LocalDate.of(2026, 10, 25), zone)
         val local = LocalDateTime.of(2026, 10, 25, 2, 30)

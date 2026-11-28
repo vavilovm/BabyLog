@@ -22,6 +22,7 @@ data class Soundscape(
 
 val soundscapes =
     listOf(
+        Soundscape("soft", "Мягкий шум", "Глубокий, ровный фон"),
         Soundscape("rain", "Дождь", "Полевая запись дождя", "alex36917"),
         Soundscape("fire", "Камин", "Настоящее потрескивание дров", "kyles"),
         Soundscape("ocean", "Океан", "Настоящий морской прибой", "Luftrum"),

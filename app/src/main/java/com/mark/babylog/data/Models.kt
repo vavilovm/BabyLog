@@ -453,11 +453,14 @@ class Converters {
             SyncMetadata::class,
             BabyReminder::class,
             ReminderCompletion::class,
+            NightWakeups::class,
         ],
-    version = 7,
+    version = 8,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
 abstract class BabyDatabase : RoomDatabase() {
     abstract fun events(): EventDao
+
+    abstract fun nightWakeups(): NightWakeupsDao
 }

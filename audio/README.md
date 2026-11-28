@@ -17,7 +17,14 @@ matching to -27 LUFS and transparent peak limiting where necessary, then 16-bit
 FLAC encoding. The field recordings retain their source stereo and 44.1/48 kHz sample rate.
 These are processed editions of previously compressed recordings; FLAC avoids
 another lossy encoding step and does not claim to restore the source's lost data.
-The two noise options are generated signals and are labeled separately.
+White and pink noise are generated signals and are labeled separately.
+
+Soft Noise uses the supplied stereo reference. Its steady spectrum favors bass
+and rolls off by about 11 dB per octave from 500 Hz to 4 kHz. The exact source
+cannot be identified from the clip. The bundled loop uses a three-second
+circular crossfade and the same loudness and peak targets as the other options.
+To rebuild just this loop, pass the original clip to
+`python3 scripts/prepare-soundscapes.py --soft-noise /path/to/reference.mp3`.
 
 Run `python3 scripts/prepare-soundscapes.py` with numpy and FFmpeg/FFprobe installed.
 Downloads are verified before processing. Cached source files may be supplied with

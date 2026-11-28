@@ -1,4 +1,4 @@
-"""Prepare licensed field recordings and two genuine noise signals for offline playback.
+"""Prepare field recordings and noise loops for offline playback.
 
 Requires Python 3 + numpy and ffmpeg/ffprobe (FLAC support). Nature recordings are
 never synthesized. Downloads are pinned and verified against audio/sources.json.
@@ -92,7 +92,12 @@ def save(sound_id, audio, rate, channels, tags):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--cache', type=Path, default=Path('/tmp/babylog-audio-sources'))
-    cache = parser.parse_args().cache
+    parser.add_argument('--soft-noise', type=Path, help='Update only the loop from the supplied MP3.')
+    args = parser.parse_args()
+    if args.soft_noise:
+        update_soft_noise(args.soft_noise)
+        return
+    cache = args.cache
     cache.mkdir(parents=True, exist_ok=True)
     ASSETS.mkdir(parents=True, exist_ok=True)
     manifest = json.loads((ROOT / 'audio/sources.json').read_text())
@@ -123,6 +128,27 @@ def main():
         audio = np.fft.irfft(spectrum, n=frames).astype(np.float32)[:, None]
         audio /= np.std(audio)
         measurements.append(save(sound_id, audio, rate, 1, {'TITLE': sound_id, 'ARTIST': 'BabyLog', 'COMMENT': 'Procedural noise, loudness matched to the field recordings.'}))
+    # The supplied reference is not stored or downloaded with the field recordings.
+    reports = json.loads((ROOT / 'audio/measurements.json').read_text())
+    measurements[:0] = [report for report in reports if report['id'] == 'soft']
+    write_reports(manifest, measurements)
+
+
+def update_soft_noise(source):
+    rate, channels = probe(source)
+    raw = command('ffmpeg', '-v', 'error', '-i', str(source), '-f', 'f32le', 'pipe:1').stdout
+    audio = np.frombuffer(raw, dtype='<f4').reshape(-1, channels)
+    loop = circular_crossfade(audio, 3 * rate)
+    report = save('soft', loop, rate, channels, {
+        'TITLE': 'Мягкий шум',
+        'COMMENT': 'Loop prepared from the supplied stereo reference recording.',
+    })
+    manifest = json.loads((ROOT / 'audio/sources.json').read_text())
+    reports = json.loads((ROOT / 'audio/measurements.json').read_text())
+    write_reports(manifest, [report] + [item for item in reports if item['id'] != 'soft'])
+
+
+def write_reports(manifest, measurements):
     manifest['measurements'] = measurements
     (ASSETS / 'sources.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
     (ROOT / 'audio/measurements.json').write_text(json.dumps(measurements, indent=2) + '\n')

@@ -8,6 +8,8 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mark.babylog.data.BabyDatabase
 import java.util.UUID
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -32,6 +34,7 @@ class DatabaseMigrationTest {
                     BabyLogApp.MIGRATION_4_5,
                     BabyLogApp.MIGRATION_5_6,
                     BabyLogApp.MIGRATION_6_7,
+                    BabyLogApp.MIGRATION_7_8,
                 )
                 .allowMainThreadQueries()
                 .build()
@@ -47,6 +50,20 @@ class DatabaseMigrationTest {
             assertEquals(11L, segment.id)
             assertEquals(7L, segment.eventId)
             assertEquals("legacy-segment-11", segment.remoteId)
+
+            val wakeups = database.nightWakeups()
+            val firstNight = 20_000L
+            val secondNight = firstNight + 1
+            assertEquals(null, wakeups.forNight(firstNight))
+            wakeups.adjust(firstNight, -1)
+            assertEquals(null, wakeups.forNight(firstNight))
+            coroutineScope { repeat(8) { launch { wakeups.adjust(firstNight, 1) } } }
+            wakeups.adjust(firstNight, -1)
+            wakeups.adjust(firstNight, 0)
+            wakeups.adjust(secondNight, 0)
+            wakeups.adjust(secondNight, -1)
+            assertEquals(7, wakeups.forNight(firstNight)?.count)
+            assertEquals(0, wakeups.forNight(secondNight)?.count)
 
             database.openHelper.readableDatabase.query("PRAGMA index_list(`events`)").use { cursor
                 ->

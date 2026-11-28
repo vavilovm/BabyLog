@@ -24,15 +24,13 @@ import androidx.media3.session.SessionToken
 fun SoundscapeAction() {
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
-    var connect by rememberSaveable { mutableStateOf(false) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentId by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(.25f) }
     var error by remember { mutableStateOf<String?>(null) }
     var credits by rememberSaveable { mutableStateOf(false) }
-    DisposableEffect(context, connect) {
-        if (!connect) return@DisposableEffect onDispose {}
+    DisposableEffect(context) {
         val future =
             MediaController.Builder(
                     context,
@@ -53,6 +51,7 @@ fun SoundscapeAction() {
 
                 override fun onPlayerError(playbackError: PlaybackException) {
                     error = "Не удалось включить звук. Попробуйте ещё раз."
+                    open = true
                 }
             }
         future.addListener(
@@ -80,13 +79,29 @@ fun SoundscapeAction() {
             controller = null
         }
     }
+    val currentSound = soundscapes.firstOrNull { it.id == currentId } ?: soundscapes.first()
     IconButton(
         modifier = Modifier.size(48.dp),
+        enabled = controller != null,
         onClick = {
-            connect = true
-            open = true
+            controller?.let { player ->
+                error = null
+                if (playing) player.pause()
+                else {
+                    if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                    player.play()
+                }
+            }
         },
     ) {
+        Icon(
+            if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+            contentDescription =
+                if (playing) "Пауза · ${currentSound.title}" else "Слушать · ${currentSound.title}",
+        )
+    }
+    IconButton(modifier = Modifier.size(48.dp), onClick = { open = true }) {
         Icon(
             Icons.Outlined.MusicNote,
             contentDescription = if (playing) "Звуки для сна · играет" else "Звуки для сна",

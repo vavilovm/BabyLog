@@ -20,19 +20,34 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 
+private val Player.soundPlaying: Boolean
+    get() =
+        playWhenReady && playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED
+
+private fun Player.toggleSound(sound: Soundscape) {
+    if (currentMediaItem?.mediaId == sound.id && soundPlaying) {
+        pause()
+        return
+    }
+    if (currentMediaItem?.mediaId != sound.id) setMediaItem(sound.mediaItem())
+    if (playbackState == Player.STATE_ENDED) seekToDefaultPosition()
+    if (playbackState == Player.STATE_IDLE) prepare()
+    play()
+}
+
 @Composable
 fun SoundscapeAction() {
     val context = LocalContext.current
     var open by rememberSaveable { mutableStateOf(false) }
-    var connect by rememberSaveable { mutableStateOf(false) }
     var controller by remember { mutableStateOf<MediaController?>(null) }
     var currentId by remember { mutableStateOf<String?>(null) }
     var playing by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(.25f) }
     var error by remember { mutableStateOf<String?>(null) }
     var credits by rememberSaveable { mutableStateOf(false) }
-    DisposableEffect(context, connect) {
-        if (!connect) return@DisposableEffect onDispose {}
+    var connectionAttempt by remember { mutableIntStateOf(0) }
+    var connectionFailed by remember { mutableStateOf(false) }
+    DisposableEffect(context, connectionAttempt) {
         val future =
             MediaController.Builder(
                     context,
@@ -40,19 +55,20 @@ fun SoundscapeAction() {
                 )
                 .buildAsync()
         var active = true
+        fun update(player: Player) {
+            currentId = player.currentMediaItem?.mediaId
+            playing = player.soundPlaying
+            volume = player.volume
+        }
         val listener =
             object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) {
-                    currentId = player.currentMediaItem?.mediaId
-                    playing =
-                        player.playWhenReady &&
-                            player.playbackState != Player.STATE_IDLE &&
-                            player.playbackState != Player.STATE_ENDED
-                    volume = player.volume
+                    update(player)
                 }
 
                 override fun onPlayerError(playbackError: PlaybackException) {
                     error = "Не удалось включить звук. Попробуйте ещё раз."
+                    open = true
                 }
             }
         future.addListener(
@@ -60,14 +76,12 @@ fun SoundscapeAction() {
                 if (active) {
                     val connected = runCatching { future.get() }.getOrNull()
                     if (connected == null) {
-                        error = "Плеер недоступен. Откройте приложение снова."
+                        connectionFailed = true
+                        error = "Не удалось подключить плеер."
                     } else {
                         controller = connected
                         connected.addListener(listener)
-                        currentId = connected.currentMediaItem?.mediaId
-                        playing =
-                            connected.playWhenReady && connected.playbackState != Player.STATE_IDLE
-                        volume = connected.volume
+                        update(connected)
                     }
                 }
             },
@@ -80,13 +94,31 @@ fun SoundscapeAction() {
             controller = null
         }
     }
+    val currentSound = soundscapes.firstOrNull { it.id == currentId } ?: soundscapes.first()
     IconButton(
         modifier = Modifier.size(48.dp),
+        enabled = controller != null || connectionFailed,
         onClick = {
-            connect = true
-            open = true
+            val player = controller
+            if (player != null) {
+                error = null
+                player.toggleSound(currentSound)
+            } else {
+                open = true
+            }
         },
     ) {
+        Icon(
+            if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+            contentDescription =
+                when {
+                    connectionFailed -> "Плеер недоступен"
+                    playing -> "Пауза · ${currentSound.title}"
+                    else -> "Слушать · ${currentSound.title}"
+                },
+        )
+    }
+    IconButton(modifier = Modifier.size(48.dp), onClick = { open = true }) {
         Icon(
             Icons.Outlined.MusicNote,
             contentDescription = if (playing) "Звуки для сна · играет" else "Звуки для сна",
@@ -119,17 +151,7 @@ fun SoundscapeAction() {
                                     onClick = {
                                         controller?.let { player ->
                                             error = null
-                                            if (selected) player.pause()
-                                            else {
-                                                if (
-                                                    currentId != sound.id ||
-                                                        player.playbackState == Player.STATE_IDLE
-                                                ) {
-                                                    player.setMediaItem(sound.mediaItem())
-                                                    player.prepare()
-                                                }
-                                                player.play()
-                                            }
+                                            player.toggleSound(sound)
                                         }
                                     },
                                 ) {
@@ -175,6 +197,17 @@ fun SoundscapeAction() {
                     )
                     TextButton(onClick = { credits = true }) { Text("Записи и лицензии") }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (connectionFailed) {
+                        TextButton(
+                            onClick = {
+                                connectionFailed = false
+                                error = null
+                                connectionAttempt++
+                            }
+                        ) {
+                            Text("Подключить плеер снова")
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { open = false }) { Text("Готово") } },

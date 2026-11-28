@@ -1,6 +1,7 @@
 package com.mark.babylog
 
 import android.app.Application
+import android.app.Notification
 import android.content.ComponentName
 import android.content.pm.PackageManager
 import android.os.SystemClock
@@ -34,15 +35,24 @@ class SleepNotificationTest {
             0,
         )
         val notification = AppSurfaceSync.sleepNotification(context, event, "Next sleep", now)
+        assertEquals(Notification.VISIBILITY_PUBLIC, notification.visibility)
+        val systemAction = notification.actions.single()
+        assertEquals(label, systemAction.title.toString())
+        assertFalse(systemAction.isAuthenticationRequired)
+        assertTrue(systemAction.actionIntent.isBroadcast)
+        val publicAction = notification.publicVersion.actions.single()
+        assertEquals(systemAction.actionIntent, publicAction.actionIntent)
+        assertFalse(publicAction.isAuthenticationRequired)
+        assertEquals(null, notification.publicVersion.contentIntent)
         // Inflate the actual collapsed RemoteViews, rather than the native expanded action list.
         val view = notification.contentView.apply(context, FrameLayout(context))
         val button = view.findViewById<TextView>(R.id.sleep_notification_action)
         assertEquals(label, button.text.toString())
         assertTrue(button.performClick())
-        val intent =
-            shadowOf(context).nextStartedService // Buttons use a broadcast, never an activity.
-        assertNull(intent)
+        val compactIntent = shadowOf(context).broadcastIntents.last()
+        systemAction.actionIntent.send()
         val sent = shadowOf(context).broadcastIntents.last()
+        assertEquals(compactIntent.action, sent.action)
         assertEquals(TimerActionReceiver::class.java.name, sent.component?.className)
         assertEquals(command, sent.getStringExtra("command"))
         assertEquals(
@@ -103,4 +113,23 @@ class SleepNotificationTest {
             "Начать сон",
             "SLEEP_START",
         )
+
+    @Test
+    fun oldWakeActionKeepsItsOriginalSleepTarget() {
+        val first =
+            BabyEvent(
+                type = EventType.SLEEP,
+                detail = "BACK",
+                startedAt = now,
+                sleepRecordVersion = 1,
+            )
+        val oldAction = AppSurfaceSync.sleepNotification(context, first, "", now).actions.single()
+        val next = first.copy(remoteId = "next-sleep")
+        val newAction = AppSurfaceSync.sleepNotification(context, next, "", now).actions.single()
+        assertNotEquals(oldAction.actionIntent, newAction.actionIntent)
+        assertEquals(
+            first.remoteId,
+            shadowOf(oldAction.actionIntent).savedIntent.getStringExtra("sleepId"),
+        )
+    }
 }

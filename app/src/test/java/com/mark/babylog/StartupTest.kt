@@ -1,7 +1,9 @@
 package com.mark.babylog
 
+import android.content.ComponentName
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import com.mark.babylog.audio.SoundscapeService
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,6 +65,8 @@ class StartupAppShadow : org.robolectric.shadows.ShadowApplication() {
 
     @Implementation
     fun onCreate() {
+        // Robolectric does not start a MediaSessionService when binding to it.
+        declareComponentUnbindable(ComponentName(app, SoundscapeService::class.java))
         // Robolectric omits the Android Startup provider. Initialize its WorkManager
         // dependency before running the real Application.onCreate.
         androidx.work.WorkManager.initialize(app, androidx.work.Configuration.Builder().build())

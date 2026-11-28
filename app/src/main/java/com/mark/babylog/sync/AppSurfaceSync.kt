@@ -41,6 +41,7 @@ object AppSurfaceSync {
     // This channel id keeps the persistent quick-log notification out of the
     // easily hidden "silent/minimized" bucket for existing installs as well.
     private const val FEEDING_START_CHANNEL = "feeding_starts_visible"
+    private const val SLEEP_CHANNEL = "sleep_quick_actions_v2"
     private const val LEGACY_NOTIFICATION_ID = 42
     private const val NOTIFICATION_ID = 43
     private const val FEEDING_START_NOTIFICATION_ID = 44
@@ -121,14 +122,18 @@ object AppSurfaceSync {
         )
             return
         manager.cancel(FEEDING_START_NOTIFICATION_ID)
-        val channel = "sleep_quick_actions_v2"
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .createNotificationChannel(
-                NotificationChannel(channel, "Учёт сна", NotificationManager.IMPORTANCE_DEFAULT)
+                NotificationChannel(
+                        SLEEP_CHANNEL,
+                        "Учёт сна",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    )
                     .apply {
                         setSound(null, null)
                         enableVibration(false)
                         setShowBadge(false)
+                        lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
             )
         val active =
@@ -185,7 +190,13 @@ object AppSurfaceSync {
             )
         val label = if (active != null) "Проснулась" else "Начать сон"
         val command = if (active != null) "SLEEP_WAKE" else "SLEEP_START"
-        val compact =
+        val quickAction = action(context, command, 51, active?.remoteId)
+        val systemAction =
+            NotificationCompat.Action.Builder(0, label, quickAction)
+                .setAuthenticationRequired(false)
+                .setShowsUserInterface(false)
+                .build()
+        fun content(showAction: Boolean) =
             RemoteViews(context.packageName, R.layout.notification_sleep_compact).apply {
                 if (current == null) setTextViewText(R.id.sleep_notification_timer, "Сон малыша")
                 else
@@ -195,27 +206,34 @@ object AppSurfaceSync {
                         if (active != null) "Спит · %s" else "Бодрствует · %s",
                         true,
                     )
-                setTextViewText(R.id.sleep_notification_action, label)
-                setContentDescription(R.id.sleep_notification_action, label)
-                setOnClickPendingIntent(
-                    R.id.sleep_notification_action,
-                    action(context, command, 51, active?.remoteId),
-                )
+                if (showAction) {
+                    setTextViewText(R.id.sleep_notification_action, label)
+                    setContentDescription(R.id.sleep_notification_action, label)
+                    setOnClickPendingIntent(R.id.sleep_notification_action, quickAction)
+                } else {
+                    setViewVisibility(R.id.sleep_notification_action, View.GONE)
+                }
             }
-        return NotificationCompat.Builder(context, "sleep_quick_actions_v2")
-            .setSmallIcon(R.drawable.ic_stat_timer)
+        val builder =
+            NotificationCompat.Builder(context, SLEEP_CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_timer)
+                .setContentTitle("Учёт сна")
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setShowWhen(false)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .addAction(systemAction)
+                .setCustomContentView(content(showAction = true))
+                .setCustomBigContentView(content(showAction = false))
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+        val publicVersion = builder.build()
+        return builder
+            .setPublicVersion(publicVersion)
             .setContentTitle(if (active != null) "Малышка спит" else "Учёт сна")
             .setContentText(summary)
             .setContentIntent(open)
-            .setOnlyAlertOnce(true)
-            .setOngoing(true)
-            .setShowWhen(false)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_STATUS)
-            // Both forms contain the action; Android's standard action row only appears expanded.
-            .setCustomContentView(compact)
-            .setCustomBigContentView(compact)
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .build()
     }
 
@@ -371,6 +389,7 @@ object AppSurfaceSync {
                 context,
                 request,
                 Intent(context, TimerActionReceiver::class.java)
+                    .setAction(if (sleepId == null) command else "$command:$sleepId")
                     .putExtra("command", command)
                     .putExtra("sleepId", sleepId),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

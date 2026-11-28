@@ -1,5 +1,6 @@
 package com.mark.babylog
 
+import android.content.ComponentName
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,21 +12,31 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import com.mark.babylog.audio.SoundscapeService
 import com.mark.babylog.data.*
 import com.mark.babylog.sleep.*
 import com.mark.babylog.sync.FamilySyncStatus
 import java.time.*
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class DashboardRefreshTest {
     @get:Rule val compose = createComposeRule()
     private val zone = ZoneId.of("UTC")
     private val now = Instant.parse("2026-10-15T13:30:00Z").toEpochMilli()
+
+    @Before
+    fun disableMediaServiceBinding() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).declareComponentUnbindable(ComponentName(app, SoundscapeService::class.java))
+    }
 
     @Test
     fun secondUpdatesDoNotRemeasureChartAndMinuteUpdatesMoveMarker() {

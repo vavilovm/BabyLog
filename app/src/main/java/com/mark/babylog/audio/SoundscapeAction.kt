@@ -98,14 +98,10 @@ fun SoundscapeAction() {
         Icon(
             if (playing) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
             contentDescription =
-                if (playing) "Пауза · ${currentSound.title}"
-                else "Слушать · ${currentSound.title}",
+                if (playing) "Пауза · ${currentSound.title}" else "Слушать · ${currentSound.title}",
         )
     }
-    IconButton(
-        modifier = Modifier.size(48.dp),
-        onClick = { open = true },
-    ) {
+    IconButton(modifier = Modifier.size(48.dp), onClick = { open = true }) {
         Icon(
             Icons.Outlined.MusicNote,
             contentDescription = if (playing) "Звуки для сна · играет" else "Звуки для сна",

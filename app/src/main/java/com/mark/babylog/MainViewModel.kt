@@ -43,7 +43,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     fun adjustNightWakeups(eveningEpochDay: Long, delta: Int) = launchAction {
-        babyApp.database.nightWakeups().adjust(eveningEpochDay, delta)
+        if (babyApp.nightWakeupsRepository.adjust(eveningEpochDay, delta)) {
+            babyApp.familySync.schedule()
+        }
     }
 
     val profile =

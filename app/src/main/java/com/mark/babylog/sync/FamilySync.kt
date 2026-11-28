@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.work.*
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Source
@@ -47,6 +48,8 @@ class FamilySync(private val app: BabyLogApp) {
     private val syncMutex = Mutex()
     private val revisionKey = "family_revision"
 
+    private fun nightRevisionKey(householdId: String) = "night_wakeups_revision:$householdId"
+
     suspend fun createFamily(name: String): String {
         require(available) { "Добавьте app/google-services.json" }
         val uid = auth()
@@ -65,6 +68,7 @@ class FamilySync(private val app: BabyLogApp) {
             )
         dao.putMembership(family)
         dao.putMetadata(SyncMetadata(revisionKey, ""))
+        app.nightWakeupsRepository.attachToFamily()
         app.repository.attachToFamily()
         app.reminderRepository.attachToFamily()
         registerCurrentToken()
@@ -90,6 +94,7 @@ class FamilySync(private val app: BabyLogApp) {
             )
         )
         dao.putMetadata(SyncMetadata(revisionKey, ""))
+        app.nightWakeupsRepository.attachToFamily()
         registerCurrentToken()
         pull(adoptSharedProfile = true)
         app.repository.attachToFamily()
@@ -159,6 +164,7 @@ class FamilySync(private val app: BabyLogApp) {
             val success =
                 runFamilySync(status) {
                     auth()
+                    app.nightWakeupsRepository.attachToFamily()
                     while (true) {
                         val pending = dao.pending()
                         if (pending.isEmpty()) break
@@ -194,27 +200,34 @@ class FamilySync(private val app: BabyLogApp) {
         pushWithLegacyFallback(
             operations,
             batch = {
-                FirebaseFunctions.getInstance()
-                    .getHttpsCallable("processCommandsV2")
-                    .call(mapOf("commands" to commands))
-                    .await()
+                val response =
+                    FirebaseFunctions.getInstance()
+                        .getHttpsCallable("processCommandsV2")
+                        .call(mapOf("commands" to commands))
+                        .await()
                 SyncDiagnostics.record("push_ack count=${operations.size}")
-                operations.forEach { dao.removeOperation(it.id) }
+                val results =
+                    ((response.getData() as? Map<*, *>)?.get("results") as? List<*>)
+                        .orEmpty()
+                        .filterIsInstance<Map<*, *>>()
+                        .associateBy { it["commandId"] }
+                operations.forEach { acknowledge(it, results[it.id]) }
             },
             legacy = { op ->
                 SyncDiagnostics.record("push_legacy commandId=${op.id}")
-                FirebaseFunctions.getInstance()
-                    .getHttpsCallable("processCommand")
-                    .call(
-                        mapOf(
-                            "commandId" to op.id,
-                            "command" to op.command,
-                            "payload" to jsonMap(JSONObject(op.payload)),
-                            "occurredAt" to op.occurredAt,
+                val response =
+                    FirebaseFunctions.getInstance()
+                        .getHttpsCallable("processCommand")
+                        .call(
+                            mapOf(
+                                "commandId" to op.id,
+                                "command" to op.command,
+                                "payload" to jsonMap(JSONObject(op.payload)),
+                                "occurredAt" to op.occurredAt,
+                            )
                         )
-                    )
-                    .await()
-                dao.removeOperation(op.id)
+                        .await()
+                acknowledge(op, response.getData() as? Map<*, *>)
             },
             failed = { op, error ->
                 SyncDiagnostics.record(
@@ -223,6 +236,39 @@ class FamilySync(private val app: BabyLogApp) {
                 dao.failOperation(op.id, error.message ?: "Ошибка синхронизации")
             },
         )
+    }
+
+    private suspend fun acknowledge(op: SyncOperation, result: Map<*, *>?) {
+        if (op.command == NIGHT_WAKEUPS_COMMAND) {
+            val raw = requireNotNull(result?.get("nightWakeups") as? Map<*, *>)
+            app.nightWakeupsRepository.acknowledge(op, RemoteNightWakeups.parse(raw))
+        } else {
+            dao.removeOperation(op.id)
+        }
+    }
+
+    private suspend fun pullNightWakeups(
+        family: DocumentReference,
+        targetRevision: Long?,
+        forceFull: Boolean,
+    ) {
+        // Older APKs can advance the main cursor without reading wake-up counts.
+        val key = nightRevisionKey(family.id)
+        val cursor = if (forceFull) null else dao.metadata(key)?.toLongOrNull()
+        if (cursor != null && targetRevision != null && targetRevision <= cursor) return
+        val collection = family.collection("nightWakeups")
+        val query =
+            if (cursor != null && targetRevision != null)
+                collection
+                    .whereGreaterThan("revision", cursor)
+                    .whereLessThanOrEqualTo("revision", targetRevision)
+            else collection
+        val snapshot = query.get(Source.SERVER).await()
+        app.nightWakeupsRepository.applyRemote(
+            family.id,
+            snapshot.documents.mapNotNull { it.data?.let(RemoteNightWakeups::parse) },
+        )
+        dao.putMetadata(SyncMetadata(key, targetRevision?.toString().orEmpty()))
     }
 
     suspend fun pull(adoptSharedProfile: Boolean = false, forceFull: Boolean = false) {
@@ -237,6 +283,7 @@ class FamilySync(private val app: BabyLogApp) {
         }
         val targetRevision = family.get(Source.SERVER).await().getLong("revision")
         SyncDiagnostics.record("pull cursor=$cursor target=$targetRevision")
+        pullNightWakeups(family, targetRevision, forceFull)
         if (cursor != null && targetRevision != null && targetRevision <= cursor) return
         val (eventSnapshot, reminderSnapshot, completionSnapshot) =
             coroutineScope {
@@ -278,6 +325,7 @@ class FamilySync(private val app: BabyLogApp) {
         val family =
             FirebaseFirestore.getInstance().collection("households").document(owner.householdId)
         val cursor = dao.metadata(revisionKey)?.toLongOrNull()
+        val nightCursor = dao.metadata(nightRevisionKey(owner.householdId))?.toLongOrNull()
         fun changes(collection: String) =
             cursor?.let { family.collection(collection).whereGreaterThan("revision", it) }
                 ?: family.collection(collection)
@@ -360,6 +408,34 @@ class FamilySync(private val app: BabyLogApp) {
                     }
                 }
             }
+        val nights = family.collection("nightWakeups")
+        listeners +=
+            (nightCursor?.let { nights.whereGreaterThan("revision", it) } ?: nights)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        SyncDiagnostics.record("realtime_night_wakeups_error code=${error.code}")
+                        status.value = status.value.copy(error = "Не удалось синхронизировать")
+                        return@addSnapshotListener
+                    }
+                    snapshot ?: return@addSnapshotListener
+                    app.appScope.launch {
+                        familyResult {
+                                app.nightWakeupsRepository.applyRemote(
+                                    owner.householdId,
+                                    snapshot.documentChanges.map {
+                                        RemoteNightWakeups.parse(it.document.data)
+                                    },
+                                )
+                            }
+                            .onFailure {
+                                SyncDiagnostics.record(
+                                    "realtime_night_wakeups_apply_error type=${it.javaClass.simpleName}"
+                                )
+                                status.value =
+                                    status.value.copy(error = "Не удалось синхронизировать")
+                            }
+                    }
+                }
         listeners +=
             family.collection("members").addSnapshotListener { snapshot, _ ->
                 members.value =

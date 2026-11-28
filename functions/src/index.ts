@@ -13,6 +13,7 @@ import {
   CommandInput,
   COMPLETION_COMMANDS,
   JsonRecord,
+  NIGHT_WAKEUPS_COMMAND,
   REMINDER_COMMANDS,
   parseCommand,
   record,
@@ -21,12 +22,16 @@ import {
 } from "./contracts";
 
 import {sleepWriteState} from "./sleepState";
+import {applyNightWakeups} from "./nightWakeups";
 
 initializeApp();
 const db = getFirestore();
 
 type UserRecord = {householdId: string; displayName: string};
-type CommandResult = {commandId: string; revision: number; duplicate: boolean};
+type NightWakeupsResult = {eveningEpochDay: number; count: number; revision: number};
+type CommandResult = {
+  commandId: string; revision: number; duplicate: boolean; nightWakeups?: NightWakeupsResult;
+};
 
 const hash = (value: string) =>
   createHash("sha256").update(value).digest("hex");
@@ -136,6 +141,9 @@ function targetFor(
   payload: JsonRecord
 ): DocumentReference {
   if (command === "PROFILE_UPSERT") return family.collection("profiles").doc("baby");
+  if (command === NIGHT_WAKEUPS_COMMAND) {
+    return family.collection("nightWakeups").doc(String(payload.eveningEpochDay));
+  }
   if (REMINDER_COMMANDS.has(command)) {
     return family.collection("reminders").doc(hash(String(payload.id)));
   }
@@ -227,6 +235,10 @@ async function processOne(
   input: CommandInput
 ): Promise<CommandResult> {
   validatePayload(input.command, input.payload);
+  const isNightWakeups = input.command === NIGHT_WAKEUPS_COMMAND;
+  if (isNightWakeups && input.payload.householdId !== user.householdId) {
+    throw new HttpsError("permission-denied", "Night wake-ups belong to a different household");
+  }
   const family = db.doc(`households/${user.householdId}`);
   return db.runTransaction(async (tx) => {
     const commandRef = family.collection("commands").doc(input.commandId);
@@ -236,26 +248,41 @@ async function processOne(
       tx.get(family),
       tx.get(target),
     ]);
+    const current = targetSnapshot.data();
     if (commandSnapshot.exists) {
       return {
         commandId: input.commandId,
         revision: Number(commandSnapshot.data()?.revision ?? 0),
         duplicate: true,
+        ...(isNightWakeups && current ? {nightWakeups: {
+          eveningEpochDay: Number(current.eveningEpochDay),
+          count: Number(current.count),
+          revision: Number(current.revision),
+        }} : {}),
       };
     }
 
     const state = familySnapshot.data() ?? {};
     const currentRevision = Number(state.revision ?? 0);
-    const current = targetSnapshot.data();
     const incomingUpdatedAt = Number(input.payload.updatedAt ?? input.occurredAt);
+    const checksUpdatedAt =
+      ["PROFILE_UPSERT", "SLEEP_START_V1", "SLEEP_SAVE_V1"].includes(input.command) ||
+      REMINDER_COMMANDS.has(input.command) ||
+      COMPLETION_COMMANDS.has(input.command);
     const shouldApply =
-      !current ||
-      !["PROFILE_UPSERT", "SLEEP_START_V1", "SLEEP_SAVE_V1"].includes(input.command) && !REMINDER_COMMANDS.has(input.command) && !COMPLETION_COMMANDS.has(input.command) ||
-      incomingUpdatedAt >= Number(current.updatedAt ?? 0);
+      !current || !checksUpdatedAt || incomingUpdatedAt >= Number(current.updatedAt ?? 0);
     const revision = shouldApply ? currentRevision + 1 : currentRevision;
 
+    let nightWakeups: NightWakeupsResult | undefined;
     if (shouldApply) {
-      if (input.command === "PROFILE_UPSERT" || REMINDER_COMMANDS.has(input.command) || COMPLETION_COMMANDS.has(input.command)) {
+      if (isNightWakeups) {
+        const value = applyNightWakeups(
+          {count: Number(current?.count ?? 0), legacyBaseline: Number(current?.legacyBaseline ?? 0)},
+          {seedCount: input.payload.seedCount as number | undefined, delta: input.payload.delta as number | undefined}
+        );
+        nightWakeups = {eveningEpochDay: Number(input.payload.eveningEpochDay), count: value.count, revision};
+        tx.set(target, {...nightWakeups, legacyBaseline: value.legacyBaseline});
+      } else if (input.command === "PROFILE_UPSERT" || REMINDER_COMMANDS.has(input.command) || COMPLETION_COMMANDS.has(input.command)) {
         tx.set(
           target,
           {...input.payload, updatedAt: incomingUpdatedAt, revision},
@@ -284,7 +311,7 @@ async function processOne(
       processedAt: Date.now(),
       revision,
     });
-    return {commandId: input.commandId, revision, duplicate: false};
+    return {commandId: input.commandId, revision, duplicate: false, ...(nightWakeups ? {nightWakeups} : {})};
   });
 }
 
@@ -335,7 +362,7 @@ export const processCommand = onCall(async (request) => {
   const user = await userFor(uid);
   const result = await processOne(uid, user, parseCommand(request.data));
   if (!result.duplicate) await notifyMembers(user.householdId, uid);
-  return {ok: true, revision: result.revision};
+  return {ok: true, revision: result.revision, ...(result.nightWakeups ? {nightWakeups: result.nightWakeups} : {})};
 });
 
 export const processCommandsV2 = onCall(async (request) => {

@@ -28,6 +28,7 @@ export const COMPLETION_COMMANDS = new Set([
   "REMINDER_COMPLETE",
   "REMINDER_UNDO",
 ]);
+export const NIGHT_WAKEUPS_COMMAND = "NIGHT_WAKEUPS_V1";
 
 export function record(value: unknown): JsonRecord {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -63,7 +64,8 @@ export function parseCommand(value: unknown): CommandInput {
   if (
     !EVENT_COMMANDS.has(command) &&
     !REMINDER_COMMANDS.has(command) &&
-    !COMPLETION_COMMANDS.has(command)
+    !COMPLETION_COMMANDS.has(command) &&
+    command !== NIGHT_WAKEUPS_COMMAND
   ) {
     throw new HttpsError("invalid-argument", "Unknown command");
   }
@@ -79,6 +81,19 @@ export function validatePayload(
   command: string,
   payload: JsonRecord
 ): void {
+  if (command === NIGHT_WAKEUPS_COMMAND) {
+    requiredString(payload.householdId, "Household id");
+    const {eveningEpochDay, seedCount, delta} = payload;
+    const validDay = typeof eveningEpochDay === "number" && Number.isSafeInteger(eveningEpochDay) &&
+      eveningEpochDay >= -25567 && eveningEpochDay <= 2932896;
+    const validSeed = typeof seedCount === "number" && Number.isInteger(seedCount) &&
+      seedCount >= 0 && seedCount <= 2147483647 && delta === undefined;
+    const validDelta = (delta === -1 || delta === 0 || delta === 1) && seedCount === undefined;
+    if (!validDay || (!validSeed && !validDelta)) {
+      throw new HttpsError("invalid-argument", "Invalid night wake-up count");
+    }
+    return;
+  }
   if (command === "PROFILE_UPSERT") {
     const validDate = (value: unknown): boolean => {
       if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;

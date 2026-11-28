@@ -100,6 +100,7 @@ data class SyncOperation(
     val state: SyncState = SyncState.PENDING,
     val attempts: Int = 0,
     val error: String? = null,
+    val householdId: String? = null,
 )
 
 @Entity(tableName = "family_membership")
@@ -258,20 +259,22 @@ interface EventDao {
     suspend fun finishSegment(eventId: Long, time: Long)
 
     @Query(
-        "SELECT * FROM sync_operations WHERE state IN ('PENDING','FAILED') ORDER BY occurredAt LIMIT :limit"
+        "SELECT * FROM sync_operations WHERE state IN ('PENDING','FAILED') AND (householdId IS NULL OR householdId=(SELECT householdId FROM family_membership WHERE singleton=1)) ORDER BY occurredAt, rowid LIMIT :limit"
     )
     suspend fun pending(limit: Int = 50): List<SyncOperation>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun put(operation: SyncOperation)
 
-    @Query("DELETE FROM sync_operations WHERE id=:id") suspend fun removeOperation(id: String)
+    @Query("DELETE FROM sync_operations WHERE id=:id") suspend fun removeOperation(id: String): Int
 
     @Query(
         "UPDATE sync_operations SET state='FAILED', attempts=attempts+1, error=:error WHERE id=:id"
     )
     suspend fun failOperation(id: String, error: String)
 
-    @Query("SELECT COUNT(*) FROM sync_operations WHERE state IN ('PENDING','FAILED')")
+    @Query(
+        "SELECT COUNT(*) FROM sync_operations WHERE state IN ('PENDING','FAILED') AND (householdId IS NULL OR householdId=(SELECT householdId FROM family_membership WHERE singleton=1))"
+    )
     fun observePendingCount(): Flow<Int>
 
     @Query("SELECT * FROM family_membership WHERE singleton=1")
@@ -455,7 +458,7 @@ class Converters {
             ReminderCompletion::class,
             NightWakeups::class,
         ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)

@@ -2,11 +2,13 @@ package com.mark.babylog
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import com.mark.babylog.data.BabyDatabase
+import com.mark.babylog.data.NightWakeupsRepository
 import java.util.UUID
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -24,6 +26,14 @@ class DatabaseMigrationTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "baby-log-v1-${UUID.randomUUID()}.db"
         createVersionOneDatabase(context, name)
+        val savedNight = 19_999L
+        val logNightAtVersionEight =
+            object : Migration(7, 8) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    BabyLogApp.MIGRATION_7_8.migrate(db)
+                    db.execSQL("INSERT INTO night_wakeups VALUES (?, 4)", arrayOf(savedNight))
+                }
+            }
 
         val database =
             Room.databaseBuilder(context, BabyDatabase::class.java, name)
@@ -34,7 +44,8 @@ class DatabaseMigrationTest {
                     BabyLogApp.MIGRATION_4_5,
                     BabyLogApp.MIGRATION_5_6,
                     BabyLogApp.MIGRATION_6_7,
-                    BabyLogApp.MIGRATION_7_8,
+                    logNightAtVersionEight,
+                    BabyLogApp.MIGRATION_8_9,
                 )
                 .allowMainThreadQueries()
                 .build()
@@ -52,16 +63,18 @@ class DatabaseMigrationTest {
             assertEquals("legacy-segment-11", segment.remoteId)
 
             val wakeups = database.nightWakeups()
+            assertEquals(4, wakeups.forNight(savedNight)?.count)
+            val repository = NightWakeupsRepository(database)
             val firstNight = 20_000L
             val secondNight = firstNight + 1
             assertEquals(null, wakeups.forNight(firstNight))
-            wakeups.adjust(firstNight, -1)
+            repository.adjust(firstNight, -1)
             assertEquals(null, wakeups.forNight(firstNight))
-            coroutineScope { repeat(8) { launch { wakeups.adjust(firstNight, 1) } } }
-            wakeups.adjust(firstNight, -1)
-            wakeups.adjust(firstNight, 0)
-            wakeups.adjust(secondNight, 0)
-            wakeups.adjust(secondNight, -1)
+            coroutineScope { repeat(8) { launch { repository.adjust(firstNight, 1) } } }
+            repository.adjust(firstNight, -1)
+            repository.adjust(firstNight, 0)
+            repository.adjust(secondNight, 0)
+            repository.adjust(secondNight, -1)
             assertEquals(7, wakeups.forNight(firstNight)?.count)
             assertEquals(0, wakeups.forNight(secondNight)?.count)
 

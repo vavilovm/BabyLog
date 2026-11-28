@@ -7,6 +7,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.mark.babylog.data.BabyDatabase
 import com.mark.babylog.data.BabyLogRepository
+import com.mark.babylog.data.NightWakeupsRepository
 import com.mark.babylog.reminders.ReminderRepository
 import com.mark.babylog.reminders.RetiredReminderNotifications
 import com.mark.babylog.sync.FamilySync
@@ -28,6 +29,7 @@ class BabyLogApp : Application() {
                 MIGRATION_5_6,
                 MIGRATION_6_7,
                 MIGRATION_7_8,
+                MIGRATION_8_9,
             )
             .build()
     }
@@ -35,6 +37,7 @@ class BabyLogApp : Application() {
         BabyLogRepository(database, com.mark.babylog.sync.SyncDiagnostics::record)
     }
     val reminderRepository by lazy { ReminderRepository(this) }
+    val nightWakeupsRepository by lazy { NightWakeupsRepository(database) }
     val familySync by lazy { FamilySync(this) }
 
     override fun onCreate() {
@@ -52,6 +55,21 @@ class BabyLogApp : Application() {
     }
 
     companion object {
+        val MIGRATION_8_9 =
+            object : Migration(8, 9) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("ALTER TABLE sync_operations ADD COLUMN householdId TEXT")
+                    db.execSQL("ALTER TABLE night_wakeups RENAME TO night_wakeups_v8")
+                    db.execSQL(
+                        "CREATE TABLE night_wakeups (householdId TEXT NOT NULL, eveningEpochDay INTEGER NOT NULL, count INTEGER NOT NULL, remoteCount INTEGER NOT NULL, revision INTEGER NOT NULL, pendingChanges INTEGER NOT NULL, PRIMARY KEY(householdId, eveningEpochDay))"
+                    )
+                    db.execSQL(
+                        "INSERT INTO night_wakeups SELECT '', eveningEpochDay, count, 0, 0, 0 FROM night_wakeups_v8"
+                    )
+                    db.execSQL("DROP TABLE night_wakeups_v8")
+                }
+            }
+
         val MIGRATION_7_8 =
             object : Migration(7, 8) {
                 override fun migrate(db: SupportSQLiteDatabase) {

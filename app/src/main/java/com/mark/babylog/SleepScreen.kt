@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
@@ -18,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -26,6 +29,7 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,10 +42,12 @@ import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SleepScreen(
+internal fun SleepScreen(
     vm: MainViewModel,
     initialInvite: String? = null,
     onInviteConsumed: () -> Unit = {},
+    selectedTheme: ThemeMode,
+    onThemeChange: (ThemeMode) -> Unit,
 ) {
     val profile by vm.profile.collectAsStateWithLifecycle()
     val profileLoaded by vm.profileLoaded.collectAsStateWithLifecycle()
@@ -132,6 +138,8 @@ fun SleepScreen(
                 vm::retrySync,
                 onProfile = { settings = true },
                 updateAction = { UpdateButton() },
+                selectedTheme = selectedTheme,
+                onThemeChange = onThemeChange,
             )
         },
     ) { padding ->
@@ -334,8 +342,11 @@ internal fun SleepAppBar(
     onRetry: () -> Unit,
     onProfile: () -> Unit,
     updateAction: @Composable () -> Unit = {},
+    selectedTheme: ThemeMode = ThemeMode.SYSTEM,
+    onThemeChange: (ThemeMode) -> Unit = {},
 ) {
-    var settingsOpen by remember { mutableStateOf(false) }
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var themePickerOpen by remember { mutableStateOf(false) }
     TopAppBar(
         title = {
             Text(
@@ -376,6 +387,9 @@ internal fun SleepAppBar(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    TextButton(onClick = { themePickerOpen = true }) {
+                        Text("Тема · ${selectedTheme.label}")
+                    }
                     HorizontalDivider()
                     SyncStatusDetails(family, pendingCount, syncStatus, zone, onRetry)
                     val diagnosticContext = LocalContext.current
@@ -394,6 +408,36 @@ internal fun SleepAppBar(
                 }
             },
             confirmButton = { TextButton(onClick = { settingsOpen = false }) { Text("Готово") } },
+        )
+    if (themePickerOpen)
+        AlertDialog(
+            onDismissRequest = { themePickerOpen = false },
+            title = { Text("Тема") },
+            text = {
+                Column(Modifier.selectableGroup()) {
+                    ThemeMode.entries.forEach { mode ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .selectable(
+                                    selected = mode == selectedTheme,
+                                    role = Role.RadioButton,
+                                    onClick = {
+                                        themePickerOpen = false
+                                        onThemeChange(mode)
+                                    },
+                                )
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            RadioButton(selected = mode == selectedTheme, onClick = null)
+                            Text(mode.label, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { themePickerOpen = false }) { Text("Отмена") } },
         )
 }
 

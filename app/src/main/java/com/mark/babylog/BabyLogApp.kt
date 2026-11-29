@@ -1,6 +1,8 @@
 package com.mark.babylog
 
 import android.app.Application
+import android.app.UiModeManager
+import android.os.Build
 import android.util.Log
 import androidx.room.Room
 import androidx.room.migration.Migration
@@ -42,6 +44,10 @@ class BabyLogApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            getSystemService(UiModeManager::class.java)
+                .setApplicationNightMode(themeMode.platformMode)
+        }
         com.mark.babylog.sync.SyncDiagnostics.initialize(this)
         SyncWorker.periodic(this)
         appScope.launch {

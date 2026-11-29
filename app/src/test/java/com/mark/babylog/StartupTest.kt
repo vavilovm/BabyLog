@@ -1,9 +1,13 @@
 package com.mark.babylog
 
 import android.content.ComponentName
+import android.content.res.Configuration
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.core.view.WindowCompat
 import com.mark.babylog.audio.SoundscapeService
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -13,12 +17,12 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = BabyLogApp::class, shadows = [StartupAppShadow::class])
+@Config(sdk = [30], application = BabyLogApp::class, shadows = [StartupAppShadow::class])
 class StartupTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun realActivityOpensSleepScreen() {
+    fun realActivityOpensSleepScreenAndAppliesThemeSetting() {
         compose.onNodeWithText("Сон малыша").assertExists()
         compose.onNodeWithText("Update app").assertDoesNotExist()
         compose.onNodeWithContentDescription("Настройки").assertExists()
@@ -56,6 +60,28 @@ class StartupTest {
                 .fetchSemanticsNodes()
                 .isNotEmpty()
         }
+
+        compose.onNodeWithContentDescription("Настройки").performClick()
+        compose.onNodeWithText("Тема · Как на устройстве").performClick()
+        compose.onNodeWithText("Как на устройстве").assertIsSelected()
+        compose.onNodeWithText("Тёмная").performClick()
+        compose.onNodeWithText("Тема · Тёмная").assertIsDisplayed()
+        assertEquals(ThemeMode.DARK, app.themeMode)
+        assertEquals(
+            Configuration.UI_MODE_NIGHT_YES,
+            compose.activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK,
+        )
+        compose.runOnIdle {
+            val window = compose.activity.window
+            assertFalse(
+                WindowCompat.getInsetsController(window, window.decorView)
+                    .isAppearanceLightNavigationBars
+            )
+        }
+        compose.onNodeWithText("Тема · Тёмная").performClick()
+        compose.onNodeWithText("Как на устройстве").performClick()
+        compose.onNodeWithText("Тема · Как на устройстве").assertIsDisplayed()
+        assertEquals(ThemeMode.SYSTEM, app.themeMode)
     }
 }
 

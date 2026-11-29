@@ -1,9 +1,11 @@
 package com.mark.babylog
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -35,11 +37,33 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     private var inviteRequest by mutableStateOf<String?>(null)
 
+    override fun attachBaseContext(newBase: Context) {
+        val nightMode = newBase.themeMode.nightUiMode
+        val context =
+            if (
+                nightMode == null ||
+                    newBase.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                        nightMode
+            )
+                newBase
+            else
+                newBase.createConfigurationContext(
+                    Configuration().apply {
+                        fontScale = 0f
+                        uiMode =
+                            (newBase.resources.configuration.uiMode and
+                                Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
+                    }
+                )
+        super.attachBaseContext(context)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         acceptInvite(intent)
         enableEdgeToEdge()
         setContent {
+            var selectedTheme by remember { mutableStateOf(themeMode) }
             BabyTheme {
                 NotificationPermission()
                 val vm: MainViewModel = viewModel()
@@ -47,6 +71,19 @@ class MainActivity : ComponentActivity() {
                     vm,
                     initialInvite = inviteRequest,
                     onInviteConsumed = { inviteRequest = null },
+                    selectedTheme = selectedTheme,
+                    onThemeChange = {
+                        if (it != selectedTheme) {
+                            themeMode = it
+                            selectedTheme = it
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                getSystemService(UiModeManager::class.java)
+                                    .setApplicationNightMode(it.platformMode)
+                            } else {
+                                recreate()
+                            }
+                        }
+                    },
                 )
             }
         }

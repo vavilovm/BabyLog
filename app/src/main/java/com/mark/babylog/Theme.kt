@@ -1,5 +1,8 @@
 package com.mark.babylog
 
+import android.app.UiModeManager
+import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
@@ -7,6 +10,24 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+
+internal enum class ThemeMode(val label: String, val platformMode: Int, val nightUiMode: Int?) {
+    SYSTEM("Как на устройстве", UiModeManager.MODE_NIGHT_AUTO, null),
+    LIGHT("Светлая", UiModeManager.MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_NO),
+    DARK("Тёмная", UiModeManager.MODE_NIGHT_YES, Configuration.UI_MODE_NIGHT_YES),
+}
+
+private val Context.appearancePreferences
+    get() = getSharedPreferences("appearance", Context.MODE_PRIVATE)
+
+internal var Context.themeMode: ThemeMode
+    get() {
+        val savedMode = appearancePreferences.getString("theme_mode", null)
+        return ThemeMode.entries.firstOrNull { it.name == savedMode } ?: ThemeMode.SYSTEM
+    }
+    set(value) {
+        appearancePreferences.edit().putString("theme_mode", value.name).apply()
+    }
 
 private val Light =
     lightColorScheme(

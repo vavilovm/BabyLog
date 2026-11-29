@@ -47,7 +47,9 @@ fun SoundscapeAction() {
     var credits by rememberSaveable { mutableStateOf(false) }
     var connectionAttempt by remember { mutableIntStateOf(0) }
     var connectionFailed by remember { mutableStateOf(false) }
-    DisposableEffect(context, connectionAttempt) {
+    val preview = androidx.compose.ui.platform.LocalInspectionMode.current
+    DisposableEffect(context, connectionAttempt, preview) {
+        if (preview) return@DisposableEffect onDispose {}
         val future =
             MediaController.Builder(
                     context,

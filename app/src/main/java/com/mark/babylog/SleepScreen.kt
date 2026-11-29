@@ -38,7 +38,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mark.babylog.data.*
 import com.mark.babylog.sleep.*
 import java.time.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,9 +51,9 @@ internal fun SleepScreen(
     selectedTheme: ThemeMode,
     onThemeChange: (ThemeMode) -> Unit,
 ) {
-    val profile by vm.profile.collectAsStateWithLifecycle()
+    val profile = vm.profile.collectAsStateWithLifecycle().value
     val profileLoaded by vm.profileLoaded.collectAsStateWithLifecycle()
-    val events by vm.sleepEvents.collectAsStateWithLifecycle()
+    val events = vm.sleepEvents.collectAsStateWithLifecycle().value
     val nightWakeups by vm.nightWakeups.collectAsStateWithLifecycle()
     val membership by vm.membership.collectAsStateWithLifecycle()
     val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
@@ -63,13 +65,20 @@ internal fun SleepScreen(
     val zone = rememberSleepZone()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val predictionTime = now / 15_000 * 15_000
-    val prediction =
-        remember(events, predictionTime, zone, profile) {
-            SleepPredictor.calculate(events, now, zone, profile)
-        }
     // Validity only changes at event boundaries, not on each clock tick.
     val validity = sessionValidityKey(events, now)
     val sessions = remember(events, validity) { SleepPredictor.validSessions(events, now) }
+    // Keep the timer and start/wake controls responsive while fitting the forecast.
+    var prediction by
+        remember(events, zone, profile) {
+            mutableStateOf(SleepPrediction(null, emptyList(), emptySet()))
+        }
+    LaunchedEffect(events, zone, profile, predictionTime, sessions) {
+        prediction =
+            withContext(Dispatchers.Default) {
+                SleepPredictor.calculate(events, now, zone, profile, sessions)
+            }
+    }
     val displayNow = now / 60_000 * 60_000
     val active = sessions.firstOrNull { it.endedAt == null }
     val lastWake = sessions.lastOrNull { it.endedAt != null }?.endedAt
@@ -348,6 +357,10 @@ internal fun SleepAppBar(
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var themePickerOpen by remember { mutableStateOf(false) }
     TopAppBar(
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.background
+            ),
         title = {
             Text(
                 "Сон малыша",

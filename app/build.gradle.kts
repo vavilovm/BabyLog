@@ -45,7 +45,9 @@ android {
                     .gradleProperty("includeScreenshots")
                     .map(String::toBoolean)
                     .getOrElse(false)
-            if (!paparazziRequested && !screenshotsRequested) {
+            if (paparazziRequested) {
+                it.include("**/*ScreenshotTest*")
+            } else if (!screenshotsRequested) {
                 it.exclude("**/*ScreenshotTest*")
             }
         }

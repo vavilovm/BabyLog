@@ -32,6 +32,7 @@ internal fun currentNight(now: Long, zone: ZoneId): LocalDate {
     return local.toLocalDate().minusDays(if (local.hour < 18) 1L else 0L)
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun NightWakeupsCard(
     latestNight: LocalDate,
@@ -48,11 +49,43 @@ internal fun NightWakeupsCard(
     }
 
     OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(
-            Modifier.fillMaxWidth().padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text("Ночные пробуждения", style = MaterialTheme.typography.titleMedium)
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(
+                    "Ночные пробуждения",
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Row(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    OutlinedIconButton(
+                        onClick = { onAdjust(day, -1) },
+                        enabled = (count ?: 0) > 0,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Outlined.Remove, "Уменьшить число пробуждений")
+                    }
+                    Text(
+                        count?.toString() ?: "—",
+                        modifier =
+                            Modifier.widthIn(min = 32.dp).semantics {
+                                liveRegion = LiveRegionMode.Polite
+                            },
+                        style = MaterialTheme.typography.headlineMedium,
+                        textAlign = TextAlign.Center,
+                    )
+                    FilledIconButton(
+                        onClick = { onAdjust(day, 1) },
+                        enabled = counts != null && count != Int.MAX_VALUE,
+                        modifier = Modifier.size(48.dp),
+                    ) {
+                        Icon(Icons.Outlined.Add, "Добавить пробуждение")
+                    }
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -89,34 +122,6 @@ internal fun NightWakeupsCard(
                 }
                 IconButton(onClick = { select(night.plusDays(1)) }, enabled = night < latestNight) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "Следующая ночь")
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                OutlinedIconButton(
-                    onClick = { onAdjust(day, -1) },
-                    enabled = (count ?: 0) > 0,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(Icons.Outlined.Remove, "Уменьшить число пробуждений")
-                }
-                Text(
-                    count?.toString() ?: "—",
-                    modifier =
-                        Modifier.widthIn(min = 48.dp).semantics {
-                            liveRegion = LiveRegionMode.Polite
-                        },
-                    style = MaterialTheme.typography.headlineMedium,
-                    textAlign = TextAlign.Center,
-                )
-                FilledIconButton(
-                    onClick = { onAdjust(day, 1) },
-                    enabled = counts != null && count != Int.MAX_VALUE,
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(Icons.Outlined.Add, "Добавить пробуждение")
                 }
             }
             if (counts != null && count == null) {

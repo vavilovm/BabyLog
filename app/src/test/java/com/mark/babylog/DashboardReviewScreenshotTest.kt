@@ -43,7 +43,8 @@ class DashboardReviewScreenshotTest {
     ) =
         paparazzi.snapshot {
             CompositionLocalProvider(
-                LocalDensity provides Density(LocalDensity.current.density, if (large) 1.5f else 1f)
+                androidx.compose.ui.platform.LocalInspectionMode provides true,
+                LocalDensity provides Density(LocalDensity.current.density, if (large) 1.5f else 1f),
             ) {
                 BabyTheme {
                     MaterialTheme(colorScheme = if (dark) Dark else MaterialTheme.colorScheme) {
@@ -100,6 +101,11 @@ class DashboardReviewScreenshotTest {
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 SleepStatusCard(active, now - 5_400_000, now, zone, {}, {}, {})
+                                NightWakeupsCard(
+                                    currentNight(now, zone),
+                                    mapOf(currentNight(now, zone).toEpochDay() to 2),
+                                ) { _, _ ->
+                                }
                                 NextSleepCard(next, sleeping, now, zone, current)
                                 Text("Ритм сна", style = MaterialTheme.typography.titleLarge)
                                 SleepChart(

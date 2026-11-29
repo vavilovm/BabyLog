@@ -1,12 +1,13 @@
 package com.mark.babylog
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
@@ -61,38 +63,62 @@ internal fun SleepStatusCard(
     onEdit: (BabyEvent) -> Unit,
     liveDuration: Boolean = false,
 ) {
+    val colors = MaterialTheme.colorScheme
+    val sleeping = active != null
+    val ink = if (sleeping) colors.onPrimaryContainer else colors.onSecondaryContainer
+    val accent = if (sleeping) colors.primary else colors.secondary
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = if (sleeping) colors.primaryContainer else colors.secondaryContainer,
+        contentColor = ink,
         shape = RoundedCornerShape(24.dp),
-        border =
-            androidx.compose.foundation.BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-            ),
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(16.dp),
+            Modifier.fillMaxWidth()
+                .drawWithCache {
+                    val center = Offset(size.width, 0f)
+                    val stroke = Stroke(1.dp.toPx())
+                    onDrawBehind {
+                        for (ring in 1..3) {
+                            drawCircle(
+                                ink.copy(alpha = 0.09f),
+                                (ring * 32).dp.toPx(),
+                                center,
+                                style = stroke,
+                            )
+                        }
+                    }
+                }
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    if (active != null) "Сейчас спит" else "Сейчас бодрствует",
-                    style = MaterialTheme.typography.titleMedium,
+                Icon(
+                    if (sleeping) Icons.Outlined.Bedtime else Icons.Outlined.LightMode,
+                    null,
+                    Modifier.size(20.dp),
                 )
-                val since = active?.startedAt ?: lastWake
-                if (liveDuration) SleepElapsedText(since, rememberElapsedClock(now, since))
-                else SleepElapsedText(since, rememberUpdatedState(now))
+                Text(
+                    if (sleeping) "Сейчас спит" else "Сейчас бодрствует",
+                    style = MaterialTheme.typography.titleSmall,
+                )
             }
+            val since = active?.startedAt ?: lastWake
+            if (liveDuration) SleepElapsedText(since, rememberElapsedClock(now, since))
+            else SleepElapsedText(since, rememberUpdatedState(now))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Button(
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = accent,
+                            contentColor = if (sleeping) colors.onPrimary else colors.onSecondary,
+                        ),
                     onClick = { if (active == null) onStart() else onWake() },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
@@ -123,9 +149,13 @@ internal fun SleepStatusCard(
 private fun rememberElapsedClock(initial: Long, since: Long?): State<Long> {
     val clock = remember(since) { mutableLongStateOf(initial) }
     LaunchedEffect(since) {
+        if (since == null) return@LaunchedEffect
         while (true) {
-            clock.longValue = System.currentTimeMillis()
-            delay(1_000)
+            val now = System.currentTimeMillis()
+            clock.longValue = now
+            val elapsed = (now - since).coerceAtLeast(0)
+            val unit = if (elapsed < 60_000L) 1_000L else 60_000L
+            delay(unit - elapsed % unit)
         }
     }
     return clock
@@ -140,7 +170,13 @@ internal fun SleepElapsedText(since: Long?, clock: State<Long>) {
                 since?.let { sleepStatusDuration(clock.value - it) } ?: "Начнём наблюдать её ритм"
             }
         }
-    Text(text, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    Text(
+        text,
+        style =
+            if (since == null) MaterialTheme.typography.titleLarge
+            else MaterialTheme.typography.headlineMedium,
+        fontWeight = FontWeight.SemiBold,
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)

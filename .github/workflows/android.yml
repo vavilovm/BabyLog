@@ -24,22 +24,22 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+      - uses: gradle/actions/setup-gradle@v6
       - uses: android-actions/setup-android@v4
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
           log-accepted-android-sdk-licenses: false
       - name: Check release versioning
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Check Android code
-        run: ./gradlew spotlessCheck testDebugUnitTest lintDebug
-      - name: Build debug APK
-        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        run: ./gradlew assembleDebug
+      - name: Check Android code and assemble requested artifacts
+        env:
+          DEBUG_TASK: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'assembleDebug' || '' }}
+        run: ./gradlew spotlessCheck testDebugUnitTest lintDebug $DEBUG_TASK
       - name: Upload debug APK
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
+          compression-level: 0
           name: BabyLog-debug
           path: app/build/outputs/apk/debug/app-debug.apk
       - name: Upload Android failure reports
@@ -66,12 +66,14 @@ jobs:
       - run: npm ci
       - run: npm test
 
-  release:
+  signed-apk:
     if: >-
       github.event_name == 'release' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
       !contains(github.event.head_commit.message, '[skip release]'))
-    needs: [android-quality, functions-quality]
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      name: ${{ steps.version.outputs.name }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -104,7 +106,7 @@ jobs:
           BABYLOG_STORE_FILE: keystore/babylog-release.jks
           BABYLOG_STORE_PASSWORD: ${{ secrets.BABYLOG_STORE_PASSWORD }}
           BABYLOG_KEY_PASSWORD: ${{ secrets.BABYLOG_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease -PreleaseVersionName=${{ steps.version.outputs.name }} -PreleaseVersionCode=${{ steps.version.outputs.code }}
+        run: ./gradlew --no-build-cache assembleRelease -PreleaseVersionName=${{ steps.version.outputs.name }} -PreleaseVersionCode=${{ steps.version.outputs.code }}
       - name: Enable emulator acceleration
         run: sudo chmod a+rw /dev/kvm
       - name: Launch the signed release APK
@@ -122,11 +124,29 @@ jobs:
         with:
           name: release-startup-logs
           path: build/reports/startup/
+      - name: Stage smoke-tested APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: signed-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release:
+    needs: [android-quality, functions-quality, signed-apk]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-apk
       - uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.version.outputs.tag }}
-          name: BabyLog ${{ steps.version.outputs.name }}
+          tag_name: ${{ needs.signed-apk.outputs.tag }}
+          name: BabyLog ${{ needs.signed-apk.outputs.name }}
           target_commitish: ${{ github.sha }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: app/build/outputs/apk/release/app-release.apk
+          files: app-release.apk

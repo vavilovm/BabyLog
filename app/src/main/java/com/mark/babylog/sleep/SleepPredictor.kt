@@ -63,6 +63,23 @@ object SleepPredictor {
             events.filter {
                 it.type == EventType.SLEEP && it.sleepRecordVersion == 1 && it.deletedAt == null
             }
+        val ordered = timed.sortedBy { it.startedAt }
+        // A chronological, disjoint journal needs only one pass to validate.
+        // Imported or conflicting intervals still use the pairwise rules below.
+        val disjoint =
+            ordered.indices.all { i ->
+                val event = ordered[i]
+                val end = event.endedAt ?: now
+                end >= event.startedAt &&
+                    (i == 0 || (ordered[i - 1].endedAt ?: now) <= event.startedAt)
+            }
+        if (disjoint)
+            return ordered.filter { event ->
+                event.syncState != SyncState.CONFLICT &&
+                    event.startedAt <= now &&
+                    (event.endedAt == null ||
+                        event.endedAt > event.startedAt && event.endedAt <= now)
+            }
         return timed
             .filter { e ->
                 e.syncState != SyncState.CONFLICT &&
@@ -284,12 +301,12 @@ object SleepPredictor {
         now: Long,
         zone: ZoneId = ZoneId.systemDefault(),
         profile: BabyProfile? = null,
+        sessions: List<BabyEvent> = validSessions(events, now),
     ): SleepPrediction {
         val ageDays =
             profile?.let {
                 correctedAgeDays(it, Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
             }
-        val sessions = validSessions(events, now)
         val validIds = sessions.map { it.remoteId }.toSet()
         val conflicts =
             events
@@ -311,12 +328,14 @@ object SleepPredictor {
                 val wake = prior.endedAt!!
                 val gap = (next.startedAt - wake) / MINUTE
                 // Never bridge an unresolved/legacy record or a long unobserved gap.
+                if (gap !in 5..480 || next.startedAt < now - 28 * DAY) return@mapNotNull null
                 val interrupted =
                     events.any {
-                        it.remoteId !in setOf(prior.remoteId, next.remoteId) &&
-                            it.startedAt in wake..next.startedAt
+                        it.startedAt in wake..next.startedAt &&
+                            it.remoteId != prior.remoteId &&
+                            it.remoteId != next.remoteId
                     }
-                if (gap !in 5..480 || next.startedAt < now - 28 * DAY || interrupted) null
+                if (interrupted) null
                 else
                     Sample(
                         wake,

@@ -64,10 +64,24 @@ class SleepDayAxisTest {
         val day = LocalDate.of(2026, 10, 24)
         val night = day.plusDays(1).atTime(3, 30).atZone(zone).toInstant().toEpochMilli()
         val morning = day.plusDays(1).atTime(7, 30).atZone(zone).toInstant().toEpochMilli()
-        val axis = com.mark.babylog.sleep.overviewAxis(day, zone, night, morning)
-        assertEquals(6, Instant.ofEpochMilli(axis.start).atZone(zone).hour)
+        val axes = com.mark.babylog.sleep.overviewAxes(day.plusDays(1), zone)
+        val axis = axes.first()
+        assertEquals(axis.end, axes.last().start)
+        assertEquals(25 * 3_600_000L, axis.duration)
+        assertEquals(12, Instant.ofEpochMilli(axis.start).atZone(zone).hour)
         assertTrue(axis.changesOffset)
         assertTrue(axis.fraction(night) < axis.fraction(morning))
         assertTrue(axis.fraction(morning) < 1f)
+    }
+
+    @Test
+    fun historicalDraftFollowsItsDatesAndKeepsTheEntireNightTogether() {
+        val night = LocalDate.of(2025, 12, 31).atTime(21, 0).atZone(zone).toInstant().toEpochMilli()
+        val end = night + 10 * 3_600_000
+        val rows = com.mark.babylog.sleep.draftAxes(night, end, end + 100 * 86_400_000L, zone)
+        assertEquals(2, rows.size)
+        assertEquals(LocalDate.of(2025, 12, 31), rows.first().day)
+        assertTrue(night >= rows.first().start && end < rows.first().end)
+        assertEquals(rows.first().end, rows.last().start)
     }
 }

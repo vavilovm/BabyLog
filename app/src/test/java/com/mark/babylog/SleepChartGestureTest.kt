@@ -44,7 +44,7 @@ class SleepChartGestureTest {
         )
 
     @Test
-    fun overviewUsesSixAmAxisWithForecastDetailsAndDragInspection() {
+    fun overviewUsesTwoNoonRowsWithForecastDetailsAndDragInspection() {
         var edited: BabyEvent? = null
         compose.setContent {
             BabyTheme {
@@ -66,11 +66,12 @@ class SleepChartGestureTest {
                 }
             }
         }
+        compose.onNodeWithTag("sleep-chart-row-2026-10-14").assertExists()
         val row = compose.onNodeWithTag("sleep-chart-row-2026-10-15")
         row.performTouchInput {
-            down(Offset(width * 4f / 24f, height / 2f))
+            down(Offset(width * 1f / 24f, height / 2f))
             advanceEventTime(700)
-            moveTo(Offset(width * 8.5f / 24f, height / 2f))
+            moveTo(Offset(width * 2.5f / 24f, height / 2f))
         }
         compose
             .onNodeWithTag("sleep-chart-time")
@@ -82,6 +83,37 @@ class SleepChartGestureTest {
         compose.onNodeWithContentDescription("15.10.2026: сон 09:00 — 11:00").performClick()
         compose.onNodeWithText("Изменить сон").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(event, edited) }
+    }
+
+    @Test
+    fun overnightDraftAndOtherSessionsShareFullRows() {
+        val bedtime = start - 3 * 3_600_000L
+        val wake = start + 7 * 3_600_000L
+        val nap =
+            event.copy(
+                remoteId = "afternoon",
+                startedAt = start + 13 * 3_600_000L,
+                endedAt = start + 14 * 3_600_000L,
+            )
+        var added by mutableStateOf(false)
+        compose.setContent {
+            BabyTheme {
+                SleepIntervalPreview(
+                    if (added) nap.startedAt else bedtime,
+                    if (added) nap.endedAt else wake,
+                    start + 16 * 3_600_000L,
+                    zone,
+                    listOf(event, nap),
+                )
+            }
+        }
+        compose.onNodeWithTag("draft-sleep-2026-10-14").assertExists()
+        compose.onNodeWithTag("draft-sleep-2026-10-15").assertDoesNotExist()
+        compose.onNodeWithContentDescription("15.10.2026: сон 09:00 — 11:00").assertExists()
+        compose.onNodeWithContentDescription("15.10.2026: сон 13:00 — 14:00").assertExists()
+        compose.runOnIdle { added = true }
+        compose.onNodeWithTag("draft-sleep-2026-10-15").assertExists()
+        compose.onNodeWithContentDescription("Проверьте интервал").assertExists()
     }
 
     @org.robolectric.annotation.Config(qualifiers = "en-rUS")

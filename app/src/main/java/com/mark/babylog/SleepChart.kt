@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -69,6 +70,9 @@ internal fun sleepChartDays(
 }
 
 @Composable
+private fun compactDateWidth() = 46.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+
+@Composable
 internal fun SleepChart(
     events: List<BabyEvent>,
     forecast: List<ForecastSleep>,
@@ -81,38 +85,47 @@ internal fun SleepChart(
     initialViewport: SleepChartViewport = SleepChartViewport(),
     onEdit: (BabyEvent) -> Unit = {},
     dismissSignal: Int = 0,
-    singleDay: SleepDayAxis? = null,
+    compactAxes: List<SleepDayAxis>? = null,
+    draft: IntervalDraft? = null,
 ) {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val compact = singleDay != null
+    val compact = compactAxes != null
+    val lastRow = compactAxes?.last()?.day
     val colour = MaterialTheme.colorScheme.primary
     val viewport = initialViewport
     var selection by
-        remember(days, zone, today, singleDay?.day) {
-            mutableStateOf<Pair<LocalDate, String>?>(null)
-        }
+        remember(days, zone, today, lastRow) { mutableStateOf<Pair<LocalDate, String>?>(null) }
     LaunchedEffect(dismissSignal) { selection = null }
     val selectedEvent = events.firstOrNull { it.remoteId == selection?.second }
     val selectedForecast = forecast.firstOrNull { "forecast:${it.start}" == selection?.second }
     val highlight = MaterialTheme.colorScheme.tertiary
     var inspection by
-        remember(days, zone, initialViewport, singleDay?.day) {
+        remember(days, zone, initialViewport, lastRow) {
             mutableStateOf<Pair<LocalDate, Float>?>(null)
         }
     var selectedDay by remember(zone, today) { mutableStateOf(today) }
     var statisticsDay by remember(zone, today) { mutableStateOf<LocalDate?>(null) }
-    val validSessions = remember(events, now) { SleepPredictor.validSessions(events, now) }
+    val validSessions =
+        remember(events, now, compact) {
+            if (compact) events else SleepPredictor.validSessions(events, now)
+        }
     val textMeasurer = rememberTextMeasurer()
     val barTextStyle = MaterialTheme.typography.labelSmall
     Column(modifier.testTag("sleep-chart"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val inspected = inspection
-        val inspectedAxis = inspected?.let { singleDay ?: SleepDayAxis(it.first, zone) }
+        val inspectedAxis =
+            inspected?.let {
+                compactAxes?.firstOrNull { axis -> axis.day == it.first }
+                    ?: SleepDayAxis(it.first, zone)
+            }
         val inspectedTime =
             inspected?.let {
                 inspectedAxis!!.start +
                     (inspectedAxis.duration * (viewport.start + it.second / viewport.scale))
                         .toLong()
             }
+        val overDraft =
+            inspectedTime != null && draft != null && inspectedTime in draft.start until draft.end
         val inspectedSleep =
             inspectedTime?.let { time ->
                 events.firstOrNull {
@@ -124,8 +137,8 @@ internal fun SleepChart(
                 forecast.firstOrNull { time >= it.start && time < it.end }
             }
         Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 20.dp else 36.dp)) {
-            if (inspected == null && singleDay != null)
-                SleepChartTimeAxis(singleDay, viewport, zone, true)
+            if (inspected == null && compactAxes != null)
+                SleepChartTimeAxis(compactAxes.first(), viewport, zone, true)
             else if (inspected == null) {
                 Text(
                     "${selectedDay.format(DateTimeFormatter.ofPattern("dd.MM"))} · Дневной сон: ${duration(daytimeSleepTotal(validSessions, selectedDay, now, zone))}",
@@ -136,13 +149,15 @@ internal fun SleepChart(
             Text(
                 if (inspected != null && inspectedAxis != null && inspectedTime != null)
                     "${Instant.ofEpochMilli(inspectedTime).atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM"))} · ${graphClock(inspectedTime, zone, inspectedAxis.changesOffset)}" +
-                        (inspectedSleep?.let {
-                            " · сон ${graphClock(it.startedAt, zone, inspectedAxis.changesOffset)} — ${it.endedAt?.let { end -> graphClock(end, zone, inspectedAxis.changesOffset) } ?: "сейчас"}"
-                        }
-                            ?: inspectedForecast?.let {
-                                " · прогноз ${clock(it.start,zone)} — ${clock(it.end,zone)}"
+                        (if (overDraft) " · выбранный сон"
+                        else
+                            inspectedSleep?.let {
+                                " · сон ${graphClock(it.startedAt, zone, inspectedAxis.changesOffset)} — ${it.endedAt?.let { end -> graphClock(end, zone, inspectedAxis.changesOffset) } ?: "сейчас"}"
                             }
-                            ?: "")
+                                ?: inspectedForecast?.let {
+                                    " · прогноз ${clock(it.start,zone)} — ${clock(it.end,zone)}"
+                                }
+                                ?: "")
                 else "",
                 modifier = Modifier.testTag("sleep-chart-time").fillMaxWidth(),
                 maxLines = if (compact) 1 else Int.MAX_VALUE,
@@ -152,9 +167,9 @@ internal fun SleepChart(
             )
         }
         val chartDays =
-            singleDay?.let { listOf(it.day) } ?: sleepChartDays(forecast, now, zone, days, current)
+            compactAxes?.map { it.day } ?: sleepChartDays(forecast, now, zone, days, current)
         chartDays.forEachIndexed { index, day ->
-            val axis = singleDay ?: SleepDayAxis(day, zone)
+            val axis = compactAxes?.get(index) ?: SleepDayAxis(day, zone)
             val start = axis.start
             val end = axis.end
             fun fraction(t: Long): Float = viewport.fraction(axis.fraction(t))
@@ -175,8 +190,25 @@ internal fun SleepChart(
                         SleepDayAxis(chartDays[index - 1], zone).changesOffset)
             )
                 SleepChartTimeAxis(axis, viewport, zone)
+            if (
+                compactAxes != null &&
+                    index > 0 &&
+                    (axis.changesOffset || compactAxes[index - 1].changesOffset)
+            )
+                SleepChartTimeAxis(axis, viewport, zone, true)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (!compact)
+                if (compact) {
+                    Text(
+                        "${day.dayOfMonth}–${day.plusDays(1).dayOfMonth}",
+                        modifier =
+                            Modifier.width(compactDateWidth()).semantics {
+                                contentDescription =
+                                    "С полудня ${day.format(dateFormat)} до полудня следующего дня"
+                            },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (day == lastRow) FontWeight.Bold else FontWeight.Normal,
+                    )
+                } else
                     Text(
                         day.format(DateTimeFormatter.ofPattern("EE dd", java.util.Locale("ru"))),
                         Modifier.width(54.dp)
@@ -204,7 +236,7 @@ internal fun SleepChart(
                     )
                 BoxWithConstraints(
                     Modifier.weight(1f)
-                        .height(if (compact) 44.dp else 38.dp)
+                        .height(if (draft != null) 28.dp else 38.dp)
                         .testTag("sleep-chart-row-$day")
                         .pointerInput(day, viewport) {
                             awaitPointerEventScope {
@@ -242,7 +274,7 @@ internal fun SleepChart(
                         }
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (compact || day == today)
+                            if (day == (lastRow ?: today))
                                 MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
                             else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f)
                         )
@@ -280,7 +312,8 @@ internal fun SleepChart(
                                 )
                             val opacity by
                                 animateFloatAsState(
-                                    if (selection == null || isSelected) 1f else 0.45f,
+                                    if (draft != null) 0.48f
+                                    else if (selection == null || isSelected) 1f else 0.45f,
                                     tween(260),
                                     label = "sleep-opacity",
                                 )
@@ -319,9 +352,9 @@ internal fun SleepChart(
                                     .semantics {
                                         selected = isSelected
                                         contentDescription =
-                                            "${day.format(dateFormat)}: сон ${graphClock(e.startedAt, zone, axis.changesOffset)} — ${e.endedAt?.let { graphClock(it, zone, axis.changesOffset) } ?: "сейчас"}"
+                                            "${(if(compact)Instant.ofEpochMilli(e.startedAt).atZone(zone).toLocalDate() else day).format(dateFormat)}: сон ${graphClock(e.startedAt, zone, axis.changesOffset)} — ${e.endedAt?.let { graphClock(it, zone, axis.changesOffset) } ?: "сейчас"}"
                                     }
-                                    .clickable {
+                                    .clickable(enabled = draft == null) {
                                         selectedDay = day
                                         selection =
                                             if (selection == day to e.remoteId) null
@@ -335,7 +368,8 @@ internal fun SleepChart(
                                     textMeasurer.measure(label, barTextStyle).size.width
                                 val visibleWidth = width * (right - left)
                                 if (
-                                    e.startedAt >= start &&
+                                    draft == null &&
+                                        e.startedAt >= start &&
                                         axis.fraction(e.startedAt) >= viewport.start &&
                                         with(androidx.compose.ui.platform.LocalDensity.current) {
                                             visibleWidth.toPx() >= labelWidth + 8.dp.toPx()
@@ -416,7 +450,32 @@ internal fun SleepChart(
                                     }
                             )
                         }
-                    if (now in start until end && visible(now, now + 1))
+                    if (draft != null) {
+                        val left = fraction(minOf(draft.start, draft.end))
+                        val right = fraction(maxOf(draft.start, draft.end))
+                        if (
+                            right > left ||
+                                (draft.start == draft.end && draft.start in start until end)
+                        ) {
+                            val tint =
+                                if (draft.invalid) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.tertiary
+                            Box(
+                                Modifier.offset(x = (width * left).coerceAtMost(width - 4.dp))
+                                    .width((width * (right - left)).coerceAtLeast(4.dp))
+                                    .fillMaxHeight()
+                                    .padding(vertical = 1.dp)
+                                    .background(tint, RoundedCornerShape(4.dp))
+                                    .testTag("draft-sleep-$day")
+                                    .semantics {
+                                        contentDescription =
+                                            if (draft.invalid) "Проверьте интервал"
+                                            else "Выбранный сон"
+                                    }
+                            )
+                        }
+                    }
+                    if (draft == null && now in start until end && visible(now, now + 1))
                         Box(
                             Modifier.offset(x = width * fraction(now))
                                 .width(2.dp)
@@ -527,31 +586,32 @@ internal fun SleepChart(
                     )
                 }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            listOf("Сон" to 1f, "Прогноз" to 0.08f).forEach { (label, alpha) ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Box(
-                        Modifier.size(8.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .border(
-                                if (alpha < 1f) 1.dp else 0.dp,
-                                colour,
-                                RoundedCornerShape(2.dp),
-                            )
-                            .background(colour.copy(alpha = alpha))
-                    )
-                    Text(label, style = MaterialTheme.typography.labelSmall)
+        if (draft == null)
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                listOf("Сон" to 1f, "Прогноз" to 0.08f).forEach { (label, alpha) ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Box(
+                            Modifier.size(8.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .border(
+                                    if (alpha < 1f) 1.dp else 0.dp,
+                                    colour,
+                                    RoundedCornerShape(2.dp),
+                                )
+                                .background(colour.copy(alpha = alpha))
+                        )
+                        Text(label, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
+                Text(
+                    "│ Сейчас",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
             }
-            Text(
-                "│ Сейчас",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary,
-            )
-        }
     }
     statisticsDay?.let { day ->
         SleepDayStatisticsDialog(
@@ -645,15 +705,15 @@ private fun SleepChartTimeAxis(
     compact: Boolean = false,
 ) {
     val ticks = sleepChartTicks(axis, viewport)
+    val tickFormat =
+        DateTimeFormatter.ofPattern(if (LocalDensity.current.fontScale > 1.2f) "HH" else "HH:mm")
     Layout(
-        modifier = Modifier.fillMaxWidth().padding(start = if (compact) 0.dp else 54.dp),
+        modifier =
+            Modifier.fillMaxWidth().padding(start = if (compact) compactDateWidth() else 54.dp),
         content = {
             ticks.forEach { time ->
                 Text(
-                    if (compact)
-                        Instant.ofEpochMilli(time)
-                            .atZone(zone)
-                            .format(DateTimeFormatter.ofPattern("HH:mm"))
+                    if (compact) Instant.ofEpochMilli(time).atZone(zone).format(tickFormat)
                     else if (time == axis.end) "24:00" else clock(time, zone),
                     style = MaterialTheme.typography.labelSmall,
                 )

@@ -64,7 +64,8 @@ internal fun DayOverview(
                 it.endedAt <= start &&
                 it.endedAt >= day.atTime(4, 0).atZone(zone).toInstant().toEpochMilli()
         }
-    val axis = overviewAxis(day, zone, now, current?.expectedWake)
+    val chartDay = sleepDate(now, zone)
+    val axes = remember(chartDay, zone) { overviewAxes(chartDay, zone) }
     var showDay by remember(day) { mutableStateOf(false) }
     if (showDay)
         SleepDayStatisticsDialog(stats, Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) {
@@ -108,13 +109,13 @@ internal fun DayOverview(
             forecast,
             now,
             zone,
-            1,
+            axes.size,
             {},
             current,
             chartModifier.padding(top = 6.dp),
             onEdit = onEdit,
             dismissSignal = dismissSignal,
-            singleDay = axis,
+            compactAxes = axes,
         )
     }
 }

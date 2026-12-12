@@ -171,6 +171,14 @@ internal fun SleepEntryDialog(
         others.firstOrNull {
             it.startedAt < (end ?: Long.MAX_VALUE) && (it.endedAt ?: Long.MAX_VALUE) > start
         }
+    fun nearbyTime(time: Long): String {
+        val date = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
+        return if (date == Instant.ofEpochMilli(start).atZone(zone).toLocalDate()) clock(time, zone)
+        else
+            date.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM")) +
+                " " +
+                clock(time, zone)
+    }
     val valid = start <= now && (end == null || end!! > start && end!! <= now)
     @Composable
     fun Content() {
@@ -185,7 +193,7 @@ internal fun SleepEntryDialog(
                 if (event == null) "Добавить сон" else "Изменить сон",
                 style = MaterialTheme.typography.headlineSmall,
             )
-            SleepIntervalPreview(start, end, now, zone, others, event)
+            SleepIntervalPreview(start, end, now, zone, others)
             if (!endFirst)
                 SleepEntryTimeField(
                     "Начало",
@@ -240,7 +248,7 @@ internal fun SleepEntryDialog(
                     Text("Проверьте начало и конец сна", color = MaterialTheme.colorScheme.error)
                 overlap != null ->
                     Text(
-                        "Пересечение со сном ${wakeClock(overlap.startedAt,start,zone)} — ${overlap.endedAt?.let{wakeClock(it,start,zone)}?:"сейчас"}",
+                        "Пересечение со сном ${nearbyTime(overlap.startedAt)} — ${overlap.endedAt?.let{nearbyTime(it)}?:"сейчас"}",
                         color = MaterialTheme.colorScheme.error,
                     )
             }
@@ -248,8 +256,8 @@ internal fun SleepEntryDialog(
             val next = others.firstOrNull { it.startedAt >= (end ?: Long.MAX_VALUE) }?.startedAt
             val nearby =
                 listOfNotNull(
-                    prev?.let { "До · ${wakeClock(it,start,zone)}" },
-                    next?.let { "После · ${wakeClock(it,start,zone)}" },
+                    prev?.let { "До · ${nearbyTime(it)}" },
+                    next?.let { "После · ${nearbyTime(it)}" },
                 )
             if (nearby.isNotEmpty())
                 Text(nearby.joinToString("     "), style = MaterialTheme.typography.bodySmall)
@@ -319,7 +327,6 @@ internal fun SleepEntryDialog(
                     now,
                     zone,
                     others,
-                    event,
                 )
             },
             dismiss = { pickingEnd = null },

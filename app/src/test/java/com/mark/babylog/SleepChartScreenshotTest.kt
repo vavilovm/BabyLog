@@ -214,7 +214,23 @@ class SleepChartScreenshotTest {
             androidx.compose.runtime.CompositionLocalProvider(
                 androidx.compose.ui.platform.LocalInspectionMode provides true
             ) {
-                BabyTheme { SleepEntryDialog(events.first(), zone, {}, { _, _ -> }, {}) }
+                val overnight =
+                    events.first().copy(startedAt = events.first().startedAt - 4 * 3_600_000L)
+                val nearby =
+                    events.filter {
+                        (it.endedAt ?: now) <= overnight.startedAt ||
+                            it.startedAt >= overnight.endedAt!!
+                    }
+                BabyTheme {
+                    SleepEntryDialog(
+                        overnight,
+                        zone,
+                        {},
+                        { _, _ -> },
+                        {},
+                        events = (nearby + overnight).sortedBy { it.startedAt },
+                    )
+                }
             }
         }
 

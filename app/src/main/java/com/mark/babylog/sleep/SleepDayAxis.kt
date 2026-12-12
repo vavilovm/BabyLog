@@ -29,22 +29,28 @@ internal fun resolveSleepLocalTime(
     preferredOffset: java.time.ZoneOffset,
 ): Long = java.time.ZonedDateTime.ofLocal(local, zone, preferredOffset).toInstant().toEpochMilli()
 
-// Keep the overnight wake visible even when the sleep day extends past 06:00.
-internal fun overviewAxis(
-    day: LocalDate,
-    zone: ZoneId,
-    now: Long,
-    expectedWake: Long?,
-): SleepDayAxis {
-    val start = day.atTime(6, 0).atZone(zone)
-    val morning = start.plusDays(1)
-    val last = maxOf(now, expectedWake ?: now)
-    val end =
-        if (last < morning.toInstant().toEpochMilli()) morning
-        else
-            Instant.ofEpochMilli(last)
-                .atZone(zone)
-                .truncatedTo(java.time.temporal.ChronoUnit.HOURS)
-                .plusHours(1)
-    return SleepDayAxis(day, zone, start.toInstant().toEpochMilli(), end.toInstant().toEpochMilli())
+/**
+ * Noon boundaries put bedtime and the following morning on a single row. Construct each boundary in
+ * local time to preserve the repeated or skipped hour.
+ */
+internal fun overviewAxes(day: LocalDate, zone: ZoneId): List<SleepDayAxis> =
+    listOf(day.minusDays(1), day).map { date ->
+        val noon = date.atTime(12, 0).atZone(zone)
+        SleepDayAxis(
+            date,
+            zone,
+            noon.toInstant().toEpochMilli(),
+            noon.plusDays(1).toInstant().toEpochMilli(),
+        )
+    }
+
+internal fun draftAxes(start: Long, end: Long, now: Long, zone: ZoneId): List<SleepDayAxis> {
+    val home = overviewAxes(sleepDate(now, zone), zone)
+    val left = minOf(start, end)
+    val right = maxOf(start, end)
+    if (left >= home.first().start && right <= home.last().end) return home
+    val aroundWake = overviewAxes(sleepDate(right, zone), zone)
+    if (left >= aroundWake.first().start) return aroundWake
+    val last = Instant.ofEpochMilli(right - 1).atZone(zone)
+    return overviewAxes(last.toLocalDate().minusDays(if (last.hour < 12) 1 else 0), zone)
 }

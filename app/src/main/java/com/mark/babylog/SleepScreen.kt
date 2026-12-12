@@ -4,18 +4,18 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -40,6 +40,7 @@ import com.mark.babylog.sleep.*
 import java.time.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,7 +64,7 @@ internal fun SleepScreen(
     val now = remember(events, clockTick) { System.currentTimeMillis() }
     val zone = rememberSleepZone()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val predictionTime = now / 15_000 * 15_000
+    val predictionTime = now / 60_000 * 60_000
     // Validity only changes at event boundaries, not on each clock tick.
     val validity = sessionValidityKey(events, now)
     val sessions = remember(events, validity) { SleepPredictor.validSessions(events, now) }
@@ -75,30 +76,83 @@ internal fun SleepScreen(
     LaunchedEffect(events, zone, profile, predictionTime, sessions) {
         prediction =
             withContext(Dispatchers.Default) {
-                SleepPredictor.calculate(events, now, zone, profile, sessions)
+                val cutoff = now - 32L * 86_400_000
+                val recent = events.filter { (it.endedAt ?: Long.MAX_VALUE) >= cutoff }
+                val result =
+                    SleepPredictor.calculate(
+                        recent,
+                        now,
+                        zone,
+                        profile,
+                        sessions.filter { (it.endedAt ?: Long.MAX_VALUE) >= cutoff },
+                    )
+                val ids = sessions.mapTo(hashSetOf()) { it.remoteId }
+                result.copy(
+                    conflicts =
+                        events
+                            .filter { it.sleepRecordVersion == 1 && it.remoteId !in ids }
+                            .mapTo(hashSetOf()) { it.remoteId }
+                )
             }
     }
     val displayNow = now / 60_000 * 60_000
     val active = sessions.firstOrNull { it.endedAt == null }
     val lastWake = sessions.lastOrNull { it.endedAt != null }?.endedAt
-    var days by remember { mutableIntStateOf(7) }
+    var expandedChart by rememberSaveable { mutableStateOf(false) }
+    var days by rememberSaveable { mutableIntStateOf(7) }
     var settings by remember { mutableStateOf(false) }
     var family by remember { mutableStateOf(initialInvite != null) }
     var editing by remember { mutableStateOf<BabyEvent?>(null) }
     var adding by remember { mutableStateOf(false) }
-    val history = remember(events) { events.sortedByDescending { it.startedAt } }
+    val history = remember(events) { events.asReversed() }
     var chartBounds by remember { mutableStateOf<Rect?>(null) }
     var dismissChart by remember { mutableIntStateOf(0) }
-    var recentlyFinished by remember { mutableStateOf<BabyEvent?>(null) }
-    var finishingId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(events, finishingId) {
-        events
-            .firstOrNull { it.remoteId == finishingId && it.endedAt != null }
-            ?.let {
-                recentlyFinished = it
-                finishingId = null
-            }
+    val context = LocalContext.current
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val homeState = rememberLazyListState()
+    val rhythmState = rememberLazyListState()
+    val logState = rememberLazyListState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var sharing by rememberSaveable { mutableStateOf(false) }
+    var backup by rememberSaveable { mutableStateOf(false) }
+    var earlier by remember(active?.remoteId) { mutableStateOf(false) }
+    var name by remember { mutableStateOf(context.journal.getString("name", "").orEmpty()) }
+    var wakeLabel by remember {
+        mutableStateOf(context.journal.getString("wake", "Проснулась").orEmpty())
     }
+    var noteRevision by remember { mutableIntStateOf(0) }
+    var skipped by remember { mutableStateOf(context.journal.getBoolean("skip", false)) }
+    val saving by vm.saving.collectAsStateWithLifecycle()
+    val saveError by vm.saveError.collectAsStateWithLifecycle()
+    fun closeEditor() {
+        adding = false
+        editing = null
+    }
+    fun transition(time: Long) {
+        vm.logTransition(active, time) { earlier = false }
+    }
+    DisposableEffect(context) {
+        val listener =
+            android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key?.startsWith("note-") == true) noteRevision++
+            }
+        context.journal.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { context.journal.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val matching =
+        remember(history, query, zone, noteRevision) {
+            if (query.isBlank()) history
+            else
+                history.filter { e ->
+                    val start = Instant.ofEpochMilli(e.startedAt).atZone(zone)
+                    "${start.format(dateFormat)} ${clock(e.startedAt,zone)} ${e.authorName.orEmpty()} ${context.journal.getString("note-"+e.remoteId,"")}"
+                        .contains(query.trim(), ignoreCase = true)
+                }
+        }
+    BackHandler(enabled = tab != 0) { tab = 0 }
+    if (active != null && !settings && !family && (profile != null || skipped))
+        NotificationPermission()
+    var inviteCode by remember { mutableStateOf(initialInvite.orEmpty()) }
     val pullRefresh = rememberPullToRefreshState()
     LaunchedEffect(pullRefresh.isRefreshing) {
         if (pullRefresh.isRefreshing) {
@@ -113,28 +167,25 @@ internal fun SleepScreen(
     LaunchedEffect(Unit) { vm.messages.collect { snack.showSnackbar(it) } }
     LaunchedEffect(initialInvite) {
         if (initialInvite != null) {
+            inviteCode = initialInvite
             family = true
             onInviteConsumed()
         }
     }
+    LaunchedEffect(Unit) {
+        vm.undoActions.collectLatest { (message, token) ->
+            snack.currentSnackbarData?.dismiss()
+            if (
+                snack.showSnackbar(message, "Отменить", duration = SnackbarDuration.Long) ==
+                    SnackbarResult.ActionPerformed
+            )
+                vm.undo(token)
+        }
+    }
     Scaffold(
         modifier = Modifier.dismissSleepChartOnOutsidePress(chartBounds) { dismissChart++ },
-        snackbarHost = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                recentlyFinished?.let { finished ->
-                    FinishedSleepPrompt(
-                        finished,
-                        zone = zone,
-                        onEdit = {
-                            editing = finished
-                            recentlyFinished = null
-                        },
-                        onDismiss = { recentlyFinished = null },
-                    )
-                }
-                SnackbarHost(snack)
-            }
-        },
+        snackbarHost = { SnackbarHost(snack) },
+        bottomBar = { JournalNav(tab) { tab = it } },
         topBar = {
             SleepAppBar(
                 profile,
@@ -148,6 +199,18 @@ internal fun SleepScreen(
                 updateAction = { UpdateButton() },
                 selectedTheme = selectedTheme,
                 onThemeChange = onThemeChange,
+                title =
+                    when (tab) {
+                        1 -> "Ритм сна"
+                        2 -> "Журнал сна"
+                        else -> name.ifBlank { "Сон малыша" }
+                    },
+                onFamily = {
+                    inviteCode = ""
+                    family = true
+                },
+                onBackup = { backup = true },
+                onShare = { sharing = true },
             )
         },
     ) { padding ->
@@ -156,10 +219,16 @@ internal fun SleepScreen(
         ) {
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                state =
+                    when (tab) {
+                        1 -> rhythmState
+                        2 -> logState
+                        else -> homeState
+                    },
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (prediction.conflicts.isNotEmpty()) {
+                if (prediction.conflicts.isNotEmpty() && tab == 0) {
                     item {
                         Card(
                             colors =
@@ -192,103 +261,148 @@ internal fun SleepScreen(
                         }
                     }
                 }
-                item {
-                    SleepStatusCard(
-                        active,
-                        lastWake,
-                        now,
-                        zone,
-                        vm::beginSleep,
-                        {
-                            finishingId = active?.remoteId
-                            vm.finishSleep()
-                        },
-                        { editing = it },
-                        liveDuration = true,
-                    )
-                }
-                item {
-                    NextSleepCard(
-                        prediction.next,
-                        active != null,
-                        displayNow,
-                        zone,
-                        prediction.current,
-                    )
-                }
-
-                item {
-                    Text("Ритм сна", style = MaterialTheme.typography.titleLarge)
-                    Text("Местное время · ${zone.id}", style = MaterialTheme.typography.labelSmall)
-                    profile
-                        ?.rhythmZoneId
-                        ?.takeIf { it != zone.id }
-                        ?.let {
-                            Text(
-                                "Ритм по домашнему поясу · $it",
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-                }
-                item {
-                    SleepChart(
-                        events,
-                        prediction.forecast,
-                        displayNow,
-                        zone,
-                        days,
-                        onSelect = {},
-                        onEdit = { editing = it },
-                        current = prediction.current,
-                        modifier =
-                            Modifier.onGloballyPositioned { chartBounds = it.boundsInRoot() },
-                        dismissSignal = dismissChart,
-                    )
-                }
-                item { SleepChartPeriod(days, onChange = { days = it }) }
-                item { SleepTotals(sessions, displayNow, zone) }
-                item {
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        TextButton(onClick = { adding = true }) { Text("+ Добавить сон") }
-                        TextButton(onClick = { family = true }) { Text("Семья") }
-                    }
-                }
-                item {
-                    val context = LocalContext.current
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            "История сна",
-                            modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleLarge,
+                if (tab == 0) {
+                    item {
+                        SleepStatusCard(
+                            active,
+                            lastWake,
+                            now,
+                            zone,
+                            { transition(System.currentTimeMillis()) },
+                            { transition(System.currentTimeMillis()) },
+                            { editing = it },
+                            true,
+                            { earlier = true },
+                            !saving,
+                            wakeLabel,
                         )
-                        TextButton(onClick = { vm.shareCsv(context) }) { Text("Экспорт") }
                     }
-                }
-                items(history, key = { it.remoteId }) { e ->
-                    OutlinedCard(Modifier.fillMaxWidth().clickable { editing = e }) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(
-                                Instant.ofEpochMilli(e.startedAt).atZone(zone).format(dateFormat),
-                                style = MaterialTheme.typography.labelMedium,
+                    item {
+                        val forecast = prediction.next
+                        LaunchedEffect(lastWake, forecast, active) {
+                            if (
+                                active == null &&
+                                    lastWake != null &&
+                                    forecast != null &&
+                                    now <= forecast.latest
                             )
+                                withContext(Dispatchers.IO) {
+                                    recordShownForecast(context, lastWake, forecast, now)
+                                }
+                        }
+                        NextSleepCard(
+                            forecast,
+                            active != null,
+                            displayNow,
+                            zone,
+                            prediction.current,
+                        )
+                    }
+                    if (
+                        active != null &&
+                            prediction.current?.let { now > it.latestWake + 30 * 60_000L } == true
+                    )
+                        item {
+                            OutlinedButton(onClick = { editing = active }) {
+                                Text("Всё ещё спит? Проверить время")
+                            }
+                        }
+                    item {
+                        HorizontalDivider()
+                        DayOverview(sessions, now, zone) { adding = true }
+                    }
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "${clock(e.startedAt, zone)} — ${e.endedAt?.let { clock(it, zone) } ?: "спит"}",
+                                "Недавние записи",
+                                Modifier.weight(1f),
                                 style = MaterialTheme.typography.titleMedium,
                             )
+                            TextButton(onClick = { tab = 2 }) { Text("Все →") }
+                        }
+                    }
+                }
+                if (tab == 1) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                if (e.sleepRecordVersion == 0)
-                                    "Старая отметка · длительность неизвестна"
-                                else duration((e.endedAt ?: now) - e.startedAt)
+                                "Местное время · ${zone.id}",
+                                Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelSmall,
                             )
-                            if (e.remoteId in prediction.conflicts)
-                                Text(
-                                    "Проверьте время: конфликт записей",
-                                    color = MaterialTheme.colorScheme.error,
-                                )
+                            SleepChartPeriod(days, onChange = { days = it })
+                            IconButton(onClick = { expandedChart = true }) {
+                                Icon(Icons.Outlined.Fullscreen, "На весь экран")
+                            }
+                        }
+                        profile
+                            ?.rhythmZoneId
+                            ?.takeIf { it != zone.id }
+                            ?.let { Text("Домашний пояс · $it") }
+                    }
+                    item {
+                        SleepChart(
+                            events,
+                            prediction.forecast,
+                            displayNow,
+                            zone,
+                            days,
+                            onSelect = {},
+                            onEdit = { editing = it },
+                            current = prediction.current,
+                            modifier =
+                                Modifier.onGloballyPositioned { chartBounds = it.boundsInRoot() },
+                            dismissSignal = dismissChart,
+                        )
+                    }
+                    item { ForecastHistory(sessions, zone) }
+                    item { SleepTotals(sessions, displayNow, zone) }
+                    item { SleepMonth(sessions, displayNow, zone) }
+                }
+                if (tab == 2) {
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            TextButton(onClick = { adding = true }) { Text("+ Добавить сон") }
+                            TextButton(onClick = { sharing = true }) { Text("Для ИИ / CSV") }
+                        }
+                        OutlinedTextField(
+                            query,
+                            { query = it },
+                            label = { Text("Дата, время, автор или заметка") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            trailingIcon = {
+                                if (query.isNotEmpty())
+                                    IconButton(onClick = { query = "" }) {
+                                        Icon(Icons.Outlined.Clear, "Очистить")
+                                    }
+                            },
+                        )
+                    }
+                }
+                if (tab != 1) {
+                    val rows = if (tab == 0) history.take(3) else matching
+                    if (rows.isEmpty())
+                        item {
+                            Text(
+                                if (history.isEmpty()) "Здесь появятся записи сна"
+                                else "Ничего не найдено"
+                            )
+                        }
+                    items(rows, key = { it.remoteId }) { e ->
+                        JournalRow(
+                            e,
+                            now,
+                            zone,
+                            e.remoteId in prediction.conflicts,
+                            remember(e.remoteId, noteRevision) {
+                                context.journal.getString("note-" + e.remoteId, "").orEmpty()
+                            },
+                        ) {
+                            editing = e
                         }
                     }
                 }
@@ -299,40 +413,91 @@ internal fun SleepScreen(
             )
         }
     }
-    if (settings || (profileLoaded && profile == null))
+    if (settings || (profileLoaded && profile == null && !skipped && !family))
         ProfileDialog(
             profile,
-            onDismiss = { settings = false },
-            onSave = { birth, due, rhythmZone ->
-                vm.saveProfile(birth, due, rhythmZone)
+            onDismiss = {
                 settings = false
+                skipped = true
+                context.journal.edit().putBoolean("skip", true).apply()
+            },
+            onSave = { birth, due, rhythmZone ->
+                vm.saveProfile(birth, due, rhythmZone) {
+                    name = context.journal.getString("name", "").orEmpty()
+                    wakeLabel = context.journal.getString("wake", "Проснулась").orEmpty()
+                    settings = false
+                }
             },
         )
-    if (family)
-        FamilyDialog(membership, vm, initialInvite.orEmpty(), onDismiss = { family = false })
-    if (adding || editing != null)
+    if (family) FamilyDialog(membership, vm, inviteCode, onDismiss = { family = false })
+    if (expandedChart)
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { expandedChart = false },
+            properties =
+                androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Surface(Modifier.fillMaxSize()) {
+                Column(Modifier.systemBarsPadding().padding(horizontal = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SleepChartPeriod(days) { days = it }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { expandedChart = false }) { Text("Закрыть") }
+                    }
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        SleepChart(
+                            events,
+                            prediction.forecast,
+                            displayNow,
+                            zone,
+                            days,
+                            onSelect = {},
+                            onEdit = {
+                                expandedChart = false
+                                editing = it
+                            },
+                            current = prediction.current,
+                        )
+                    }
+                }
+            }
+        }
+    if (sharing)
+        ShareSleepDialog(events, profile, zone, { sharing = false }, { vm.shareCsv(context) })
+    if (backup) BackupDialog { backup = false }
+    if (earlier)
+        key(active?.remoteId) {
+            EarlierDialog(
+                active,
+                active?.startedAt ?: lastWake,
+                zone,
+                { earlier = false },
+                ::transition,
+            )
+        }
+    if (adding || editing != null) {
+        var note by remember { mutableStateOf("") }
+        val original = editing
         SleepEntryDialog(
-            editing,
+            original,
             zone,
-            {
-                adding = false
-                editing = null
-            },
-            onSave = { start, end ->
-                val current = editing
-                if (current == null) vm.recordSleep(start, end!!)
-                else
-                    vm.updateEvent(
-                        current.copy(startedAt = start, endedAt = end, sleepRecordVersion = 1)
-                    )
-                adding = false
-                editing = null
-            },
-            onDelete = {
-                editing?.let(vm::delete)
-                editing = null
+            ::closeEditor,
+            onSave = { start, end -> vm.saveSleep(original, start, end, note) { closeEditor() } },
+            onDelete = { original?.let { vm.removeSleep(it, ::closeEditor) } },
+            saving = saving,
+            events = events,
+            onNote = { note = it },
+        )
+    }
+    saveError?.let { message ->
+        AlertDialog(
+            onDismissRequest = { vm.saveError.value = null },
+            title = { Text("Не удалось сохранить") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { vm.saveError.value = null }) { Text("Понятно") }
             },
         )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -349,6 +514,10 @@ internal fun SleepAppBar(
     updateAction: @Composable () -> Unit = {},
     selectedTheme: ThemeMode = ThemeMode.SYSTEM,
     onThemeChange: (ThemeMode) -> Unit = {},
+    title: String = "Сон малыша",
+    onFamily: (() -> Unit)? = null,
+    onBackup: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
 ) {
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var themePickerOpen by remember { mutableStateOf(false) }
@@ -359,13 +528,31 @@ internal fun SleepAppBar(
             ),
         title = {
             Text(
-                "Сон малыша",
+                title,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
         },
         actions = {
+            if (onFamily != null) {
+                val state = syncDisplayState(family, pendingCount, syncStatus)
+                IconButton(onClick = onFamily) {
+                    Icon(
+                        when (state) {
+                            SyncDisplayState.FAILED -> Icons.Outlined.CloudOff
+                            SyncDisplayState.PENDING,
+                            SyncDisplayState.SYNCING -> Icons.Outlined.CloudUpload
+                            SyncDisplayState.SYNCED -> Icons.Outlined.CloudDone
+                            else -> Icons.Outlined.Group
+                        },
+                        "Семья · ${state.title}",
+                        tint =
+                            if (state == SyncDisplayState.FAILED) MaterialTheme.colorScheme.error
+                            else LocalContentColor.current,
+                    )
+                }
+            }
             com.mark.babylog.audio.SoundscapeAction()
             IconButton(onClick = { settingsOpen = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.Settings, contentDescription = "Настройки")
@@ -401,6 +588,34 @@ internal fun SleepAppBar(
                     }
                     HorizontalDivider()
                     SyncStatusDetails(family, pendingCount, syncStatus, zone, onRetry)
+                    if (onFamily != null)
+                        TextButton(
+                            onClick = {
+                                settingsOpen = false
+                                onFamily()
+                            }
+                        ) {
+                            Text("Семья и приглашения")
+                        }
+                    if (onShare != null)
+                        TextButton(
+                            onClick = {
+                                settingsOpen = false
+                                onShare()
+                            }
+                        ) {
+                            Text("Поделиться с ИИ · Экспорт")
+                        }
+                    if (onBackup != null) NapReminderSetting()
+                    if (onBackup != null)
+                        TextButton(
+                            onClick = {
+                                settingsOpen = false
+                                onBackup()
+                            }
+                        ) {
+                            Text("Резервная копия сна")
+                        }
                     val diagnosticContext = LocalContext.current
                     TextButton(
                         onClick = { com.mark.babylog.sync.SyncDiagnostics.share(diagnosticContext) }

@@ -67,6 +67,19 @@ data class BabyEvent(
     val deletedAt: Long? = null,
 )
 
+class EventUndo
+internal constructor(
+    internal val householdId: String?,
+    internal val before: List<BabyEvent>,
+    internal val after: List<BabyEvent>,
+)
+
+internal fun BabyEvent.isActiveSleep(now: Long): Boolean =
+    sleepRecordVersion == 1 &&
+        endedAt == null &&
+        syncState != SyncState.CONFLICT &&
+        startedAt <= now
+
 @Entity(
     tableName = "sleep_segments",
     foreignKeys =
@@ -189,13 +202,10 @@ interface EventDao {
             it.endedAt == null || it.endedAt >= since
         }
 
-    suspend fun activeSleep(): BabyEvent? =
-        sleepSnapshot(Long.MIN_VALUE).firstOrNull {
-            it.sleepRecordVersion == 1 &&
-                it.endedAt == null &&
-                it.syncState != SyncState.CONFLICT &&
-                it.startedAt <= System.currentTimeMillis()
-        }
+    suspend fun activeSleep(): BabyEvent? {
+        val now = System.currentTimeMillis()
+        return sleepSnapshot(Long.MIN_VALUE).firstOrNull { it.isActiveSleep(now) }
+    }
 
     @Query("SELECT * FROM events WHERE deletedAt IS NULL ORDER BY startedAt DESC LIMIT :limit")
     fun observeRecent(limit: Int): Flow<List<BabyEvent>>

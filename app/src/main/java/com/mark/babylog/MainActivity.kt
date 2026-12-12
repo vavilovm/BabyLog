@@ -65,7 +65,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             var selectedTheme by remember { mutableStateOf(themeMode) }
             BabyTheme {
-                NotificationPermission()
                 val vm: MainViewModel = viewModel()
                 SleepScreen(
                     vm,
@@ -117,7 +116,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun NotificationPermission() {
+internal fun NotificationPermission() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val launcher =
@@ -125,14 +124,18 @@ private fun NotificationPermission() {
             if (granted) scope.launch { AppSurfaceSync.refresh(context) }
         }
     LaunchedEffect(Unit) {
+        val prefs = context.getSharedPreferences("journal", Context.MODE_PRIVATE)
         if (
-            Build.VERSION.SDK_INT >= 33 &&
+            !prefs.getBoolean("asked", false) &&
+                Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.POST_NOTIFICATIONS,
                 ) != PackageManager.PERMISSION_GRANTED
-        )
+        ) {
+            prefs.edit().putBoolean("asked", true).apply()
             launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 }
 

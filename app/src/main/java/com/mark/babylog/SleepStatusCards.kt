@@ -1,5 +1,6 @@
 package com.mark.babylog
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
@@ -62,38 +63,24 @@ internal fun SleepStatusCard(
     onWake: () -> Unit,
     onEdit: (BabyEvent) -> Unit,
     liveDuration: Boolean = false,
+    onEarlier: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    wakeLabel: String = "Проснулась",
 ) {
     val colors = MaterialTheme.colorScheme
     val sleeping = active != null
+    val since = active?.startedAt ?: lastWake
     val ink = if (sleeping) colors.onPrimaryContainer else colors.onSecondaryContainer
     val accent = if (sleeping) colors.primary else colors.secondary
     Surface(
         color = if (sleeping) colors.primaryContainer else colors.secondaryContainer,
         contentColor = ink,
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
     ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .drawWithCache {
-                    val center = Offset(size.width, 0f)
-                    val stroke = Stroke(1.dp.toPx())
-                    onDrawBehind {
-                        for (ring in 1..3) {
-                            drawCircle(
-                                ink.copy(alpha = 0.09f),
-                                (ring * 32).dp.toPx(),
-                                center,
-                                style = stroke,
-                            )
-                        }
-                    }
-                }
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Icon(
                     if (sleeping) Icons.Outlined.Bedtime else Icons.Outlined.LightMode,
@@ -101,17 +88,39 @@ internal fun SleepStatusCard(
                     Modifier.size(20.dp),
                 )
                 Text(
-                    if (sleeping) "Сейчас спит" else "Сейчас бодрствует",
-                    style = MaterialTheme.typography.titleSmall,
+                    (if (sleeping) "Спит" else "Бодрствует") +
+                        (since?.let { " с ${clock(it,zone)}" } ?: ""),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
                 )
+                if (active != null)
+                    IconButton(onClick = { onEdit(active) }) {
+                        Icon(Icons.Outlined.Edit, "Изменить текущий сон", Modifier.size(20.dp))
+                    }
             }
-            val since = active?.startedAt ?: lastWake
-            if (liveDuration) SleepElapsedText(since, rememberElapsedClock(now, since))
-            else SleepElapsedText(since, rememberUpdatedState(now))
             Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(Modifier.weight(1f)) {
+                    if (liveDuration) SleepElapsedText(since, rememberElapsedClock(now, since))
+                    else SleepElapsedText(since, rememberUpdatedState(now))
+                }
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                if (
+                    density.fontScale <= 1.15f &&
+                        androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 360
+                )
+                    SleepHorizon(
+                        sleeping,
+                        accent,
+                        if (sleeping) colors.primaryContainer else colors.secondaryContainer,
+                    )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Button(
                     colors =
@@ -119,29 +128,65 @@ internal fun SleepStatusCard(
                             containerColor = accent,
                             contentColor = if (sleeping) colors.onPrimary else colors.onSecondary,
                         ),
+                    enabled = enabled,
                     onClick = { if (active == null) onStart() else onWake() },
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(10.dp),
                 ) {
                     Text(
-                        if (active == null) "Начать сон" else "Проснулась",
+                        if (sleeping) wakeLabel else "Начать сон",
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }
-                active?.let {
-                    TextButton(
-                        onClick = { onEdit(it) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Text("С ${clock(it.startedAt, zone)}")
-                        Icon(
-                            Icons.Outlined.Edit,
-                            "Изменить текущий сон",
-                            Modifier.padding(start = 4.dp).size(20.dp),
-                        )
+                if (onEarlier != null)
+                    TextButton(onClick = onEarlier, enabled = enabled) {
+                        Text("Раньше…", color = ink)
                     }
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun SleepHorizon(sleeping: Boolean, ink: Color, sky: Color) {
+    Canvas(Modifier.width(90.dp).height(40.dp)) {
+        val w = size.width
+        val h = size.height
+        val orb = Offset(.59f * w, .39f * h)
+        drawCircle(if (sleeping) ink else Color(0xFFF39B47), .23f * h, orb)
+        if (sleeping) {
+            drawCircle(sky, .205f * h, orb + Offset(.085f * h, -.08f * h))
+            for ((x, y) in listOf(.25f to .42f, .38f to .18f, .83f to .34f)) {
+                val point = Offset(x * w, y * h)
+                drawLine(
+                    ink,
+                    point - Offset(0f, .055f * h),
+                    point + Offset(0f, .055f * h),
+                    1.dp.toPx(),
+                )
+                drawLine(
+                    ink,
+                    point - Offset(.045f * h, 0f),
+                    point + Offset(.045f * h, 0f),
+                    1.dp.toPx(),
+                )
+            }
+        }
+        val distant =
+            Path().apply {
+                moveTo(0f, .89f * h)
+                cubicTo(w * .37f, h * .34f, w * .31f, h * .43f, w * .74f, h * .77f)
+                lineTo(w, .9f * h)
+                close()
+            }
+        drawPath(distant, ink.copy(alpha = .30f))
+        val near =
+            Path().apply {
+                moveTo(w * .15f, .90f * h)
+                cubicTo(w * .52f, h * .86f, w * .72f, h * .22f, w, h * .90f)
+                close()
+            }
+        drawPath(near, ink.copy(alpha = .60f))
     }
 }
 
@@ -166,15 +211,13 @@ private fun rememberElapsedClock(initial: Long, since: Long?): State<Long> {
 internal fun SleepElapsedText(since: Long?, clock: State<Long>) {
     val text by
         remember(since, clock) {
-            derivedStateOf {
-                since?.let { sleepStatusDuration(clock.value - it) } ?: "Начнём наблюдать её ритм"
-            }
+            derivedStateOf { since?.let { sleepStatusDuration(clock.value - it) } ?: "Первый сон" }
         }
     Text(
         text,
         style =
             if (since == null) MaterialTheme.typography.titleLarge
-            else MaterialTheme.typography.headlineMedium,
+            else MaterialTheme.typography.headlineLarge.copy(fontFeatureSettings = "tnum"),
         fontWeight = FontWeight.SemiBold,
     )
 }
@@ -192,58 +235,65 @@ internal fun NextSleepCard(
     val earliest = if (sleeping) current?.earliestWake else estimate?.earliest
     val latest = if (sleeping) current?.latestWake else estimate?.latest
     val adjusted = if (sleeping) current?.adjustedForElapsed else estimate?.adjustedForElapsed
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            FlowRow(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+    var details by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 Text(
                     if (sleeping) "Пробуждение" else "Следующий сон",
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                 )
                 Text(
                     when {
                         expected == null || earliest == null || latest == null -> "Пока мало данных"
                         now > latest -> "Окно прогноза прошло"
-                        else -> "Около " + wakeClock(expected / 300_000 * 300_000, now, zone)
+                        else -> "${wakeClock(earliest,now,zone)} – ${wakeClock(latest,now,zone)}"
                     },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
-            if (expected != null && earliest != null && latest != null && now <= latest) {
-                PredictionRange(earliest, expected, latest, now, zone)
-                if (adjusted == true)
-                    Text(
-                        if (sleeping) "Прогноз обновлён с учётом длительности сна."
-                        else "Прогноз обновлён с учётом времени бодрствования.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                if (expected < now)
-                    Text(
-                        "Ожидаемое время уже прошло; окно ещё открыто.",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                if (sleeping && current != null) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(
-                            "Длительность ~${duration(expected - current.startedAt)}",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                        Text(
-                            (if (now <= expected) "До ориентира · " else "После ориентира · ") +
-                                duration(kotlin.math.abs(expected - now)),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
+            if (expected != null) TextButton(onClick = { details = true }) { Text("Почему?") }
         }
+        Text(
+            when {
+                expected == null || latest == null ->
+                    "Отмечайте начало и конец сна, чтобы появился прогноз."
+                now > latest ->
+                    if (sleeping) "Сон продолжается" else "Проверьте время последнего пробуждения"
+                expected <= now -> "В ближайшее время"
+                else -> "Около ${wakeClock(expected,now,zone)} · через ${duration(expected-now)}"
+            } +
+                when {
+                    adjusted == true -> " · уточнено"
+                    !sleeping && estimate?.preliminary == true -> " · предварительно"
+                    else -> ""
+                },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
+    if (details)
+        AlertDialog(
+            onDismissRequest = { details = false },
+            title = { Text("Как получен прогноз") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(predictionExplanation(estimate, current, sleeping))
+                    if (!sleeping && estimate != null) {
+                        estimate.medianErrorMinutes?.let {
+                            Text("Типичная ошибка на прошлых записях · ${it.toInt()} мин")
+                        }
+                        estimate.coverage?.let {
+                            Text("В интервал попало ${(it*100).toInt()}% прошлых наблюдений")
+                        }
+                    }
+                    Text("Это ориентир по вашим записям. Режим может меняться.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { details = false }) { Text("Понятно") } },
+        )
 }
 
 @Composable

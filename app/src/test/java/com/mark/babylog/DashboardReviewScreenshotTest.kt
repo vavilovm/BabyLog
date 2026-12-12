@@ -80,6 +80,7 @@ class DashboardReviewScreenshotTest {
                                 )
                             else null
                         Scaffold(
+                            bottomBar = { JournalNav(0) {} },
                             topBar = {
                                 SleepAppBar(
                                     null,
@@ -90,28 +91,58 @@ class DashboardReviewScreenshotTest {
                                     zone,
                                     {},
                                     {},
+                                    onFamily = {},
                                     updateAction = { TextButton(onClick = {}) { Text("Обновить") } },
                                 )
-                            }
+                            },
                         ) { padding ->
                             Column(
                                 Modifier.padding(padding)
                                     .verticalScroll(rememberScrollState())
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                SleepStatusCard(active, now - 5_400_000, now, zone, {}, {}, {})
-                                NextSleepCard(next, sleeping, now, zone, current)
-                                Text("Ритм сна", style = MaterialTheme.typography.titleLarge)
-                                SleepChart(
-                                    sessions + listOfNotNull(active),
-                                    listOf(ForecastSleep(now + 5_400_000, now + 8_100_000, 30)),
+                                SleepStatusCard(
+                                    active,
+                                    now - 5_400_000,
                                     now,
                                     zone,
-                                    3,
                                     {},
-                                    current,
+                                    {},
+                                    {},
+                                    onEarlier = {},
                                 )
+                                NextSleepCard(next, sleeping, now, zone, current)
+                                val recent =
+                                    sessions
+                                        .first()
+                                        .copy(
+                                            startedAt = now - 9_000_000,
+                                            endedAt = now - 5_400_000,
+                                            authorName = "Мама",
+                                        )
+                                val night =
+                                    recent.copy(
+                                        startedAt = now - 16 * 3_600_000,
+                                        endedAt = now - 6 * 3_600_000,
+                                        authorName = "Папа",
+                                    )
+                                val early =
+                                    recent.copy(
+                                        startedAt = now - 5 * 3_600_000,
+                                        endedAt = now - 4 * 3_600_000,
+                                        authorName = "Мама",
+                                    )
+                                val recorded = listOf(night, early, recent) + listOfNotNull(active)
+                                HorizontalDivider()
+                                DayOverview(recorded, now, zone) {}
+                                Text(
+                                    "Недавние записи",
+                                    style = MaterialTheme.typography.titleMedium,
+                                )
+                                recorded.takeLast(3).asReversed().forEach {
+                                    JournalRow(it, now, zone, false, "") {}
+                                }
                             }
                         }
                     }

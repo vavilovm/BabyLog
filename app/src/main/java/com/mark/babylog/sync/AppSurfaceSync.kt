@@ -20,6 +20,7 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.runComposition
 import com.mark.babylog.BabyLogApp
 import com.mark.babylog.MainActivity
+import com.mark.babylog.NapReminder
 import com.mark.babylog.R
 import com.mark.babylog.data.*
 import com.mark.babylog.reminders.RetiredReminderNotifications
@@ -50,18 +51,13 @@ object AppSurfaceSync {
     suspend fun refresh(context: Context) =
         refreshMutex.withLock {
             supervisorScope {
+                launch { refreshNapReminder(context) }
                 launch {
                     runCatching { refreshWidgets(context) }
                         .onFailure { Log.w("BabyLog", "Widget refresh failed", it) }
                 }
                 launch {
-                    runCatching {
-                            val lastFeed =
-                                (context.applicationContext as BabyLogApp).database.events().let {
-                                    it.activeSleep() ?: it.lastSleep()
-                                }
-                            refreshNotification(context, lastFeed)
-                        }
+                    runCatching { refreshNotification(context) }
                         .onFailure { Log.w("BabyLog", "Notification refresh failed", it) }
                 }
             }
@@ -71,16 +67,16 @@ object AppSurfaceSync {
         runCatching { pushImmediately(context, widget, id) }
         refreshMutex.withLock {
             supervisorScope {
+                launch { refreshNapReminder(context) }
                 launch { runCatching { refreshWidgets(context) } }
-                launch {
-                    val lastFeed =
-                        (context.applicationContext as BabyLogApp).database.events().let {
-                            it.activeSleep() ?: it.lastSleep()
-                        }
-                    runCatching { refreshNotification(context, lastFeed) }
-                }
+                launch { runCatching { refreshNotification(context) } }
             }
         }
+    }
+
+    private suspend fun refreshNapReminder(context: Context) {
+        runCatching { NapReminder.refresh(context.applicationContext as BabyLogApp) }
+            .onFailure { Log.w("BabyLog", "Nap reminder refresh failed", it) }
     }
 
     private suspend fun refreshWidgets(context: Context) = supervisorScope {
@@ -110,7 +106,7 @@ object AppSurfaceSync {
             .updateAppWidget((id as AppWidgetId).appWidgetId, views)
     }
 
-    private suspend fun refreshNotification(context: Context, lastFeed: BabyEvent?) {
+    private suspend fun refreshNotification(context: Context) {
         val manager = NotificationManagerCompat.from(context)
         manager.cancel(LEGACY_NOTIFICATION_ID)
         if (
@@ -136,18 +132,17 @@ object AppSurfaceSync {
                         lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     }
             )
-        val active =
-            lastFeed?.takeIf {
-                it.sleepRecordVersion == 1 &&
-                    it.endedAt == null &&
-                    it.syncState != SyncState.CONFLICT
-            }
         val dao = (context.applicationContext as BabyLogApp).database.events()
         val now = System.currentTimeMillis()
+        val snapshot = dao.sleepSnapshot(Long.MIN_VALUE)
+        val active = snapshot.firstOrNull { it.isActiveSleep(now) }
+        val lastSleep = active ?: snapshot.lastOrNull()
         val estimate =
             if (active == null)
                 com.mark.babylog.sleep.SleepPredictor.calculate(
-                        dao.sleepSnapshot(now - 32L * 86_400_000),
+                        snapshot.filter {
+                            it.endedAt == null || it.endedAt >= now - 32L * 86_400_000
+                        },
                         now,
                         profile = dao.profile(),
                     )
@@ -164,7 +159,7 @@ object AppSurfaceSync {
             else
                 estimate?.let { "Следующий сон ≈ ${time(it.earliest)}–${time(it.latest)}" }
                     ?: "Одно нажатие, чтобы начать сон"
-        manager.notify(NOTIFICATION_ID, sleepNotification(context, lastFeed, summary, now))
+        manager.notify(NOTIFICATION_ID, sleepNotification(context, lastSleep, summary, now))
     }
 
     internal fun sleepNotification(
@@ -225,6 +220,7 @@ object AppSurfaceSync {
                 .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .addAction(systemAction)
+                .extend(NotificationCompat.WearableExtender().addAction(systemAction))
                 .setCustomContentView(content(showAction = true))
                 .setCustomBigContentView(content(showAction = false))
                 .setStyle(NotificationCompat.DecoratedCustomViewStyle())
@@ -406,9 +402,9 @@ class TimerActionReceiver : BroadcastReceiver() {
                     "STOP" -> app.repository.stop()
                     "SLEEP_START" -> app.repository.beginSleep()
                     "SLEEP_WAKE" ->
-                        app.repository.finishSleep(
-                            expectedRemoteId = intent.getStringExtra("sleepId")
-                        )
+                        intent.getStringExtra("sleepId")?.let {
+                            app.repository.finishSleep(expectedRemoteId = it)
+                        }
                 }
                 app.familySync.syncFromQuickAction()
             } finally {

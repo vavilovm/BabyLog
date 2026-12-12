@@ -20,7 +20,12 @@ import com.mark.babylog.data.*
 import com.mark.babylog.sleep.sleepDate
 import com.mark.babylog.sleep.sleepDayStart
 
-data class WidgetButton(val label: String, val command: String, val imageRes: Int? = null)
+data class WidgetButton(
+    val label: String,
+    val command: String,
+    val imageRes: Int? = null,
+    val expectedRemoteId: String? = null,
+)
 
 data class WidgetUi(
     val title: String,
@@ -44,10 +49,7 @@ fun feedingWidgetUi(last: BabyEvent?, now: Long): WidgetUi {
 }
 
 fun sleepWidgetUi(last: BabyEvent?, now: Long): WidgetUi {
-    val active =
-        last?.takeIf {
-            it.sleepRecordVersion == 1 && it.endedAt == null && it.syncState != SyncState.CONFLICT
-        }
+    val active = last?.takeIf { it.isActiveSleep(now) }
     return WidgetUi(
         "Сон малыша",
         if (active != null) "Спит · ${elapsed(now - active.startedAt)}"
@@ -60,6 +62,7 @@ fun sleepWidgetUi(last: BabyEvent?, now: Long): WidgetUi {
             WidgetButton(
                 if (active != null) "Проснулась" else "Начать сон",
                 if (active != null) "WAKE" else "SLEEP",
+                expectedRemoteId = active?.remoteId,
             )
         ),
     )
@@ -68,18 +71,20 @@ fun sleepWidgetUi(last: BabyEvent?, now: Long): WidgetUi {
 private suspend fun sleepSurfaceUi(context: Context): WidgetUi {
     val d = dao(context)
     val now = System.currentTimeMillis()
-    val active = d.activeSleep()
+    val snapshot = d.sleepSnapshot(Long.MIN_VALUE)
+    val active = snapshot.firstOrNull { it.isActiveSleep(now) }
     val zone = java.time.ZoneId.systemDefault()
     val day = sleepDate(active?.startedAt ?: now, zone)
-    val records = d.sleepSnapshot(day.atStartOfDay(zone).toInstant().toEpochMilli())
+    val midnight = day.atStartOfDay(zone).toInstant().toEpochMilli()
+    val records = snapshot.filter { it.endedAt == null || it.endedAt >= midnight }
     val start = sleepDayStart(records, day, now, zone)
     val ui =
-        sleepWidgetUi(active ?: d.lastSleep(), now)
+        sleepWidgetUi(active ?: snapshot.lastOrNull(), now)
             .copy(summary = dailySleepSummary(records, start, now))
     if (active != null) return ui
     val next =
         com.mark.babylog.sleep.SleepPredictor.calculate(
-                d.sleepSnapshot(now - 32L * 86_400_000),
+                snapshot.filter { it.endedAt == null || it.endedAt >= now - 32L * 86_400_000 },
                 now,
                 profile = d.profile(),
             )
@@ -94,21 +99,15 @@ private suspend fun sleepSurfaceUi(context: Context): WidgetUi {
 }
 
 private val kindKey = ActionParameters.Key<String>("kind")
+private val sleepIdKey = ActionParameters.Key<String>("sleepId")
+
+private fun sleepActionParameters(item: WidgetButton): ActionParameters =
+    item.expectedRemoteId?.let { actionParametersOf(kindKey to item.command, sleepIdKey to it) }
+        ?: actionParametersOf(kindKey to item.command)
 
 private fun dao(context: Context) = (context.applicationContext as BabyLogApp).database.events()
 
-class FeedAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters,
-    ) {
-        val app = context.applicationContext as BabyLogApp
-        if (parameters[kindKey] == "WAKE") app.repository.finishSleep()
-        else app.repository.beginSleep()
-        app.familySync.syncFromQuickAction()
-    }
-}
+class FeedAction : ActionCallback by SleepAction()
 
 class SleepAction : ActionCallback {
     override suspend fun onAction(
@@ -117,8 +116,11 @@ class SleepAction : ActionCallback {
         parameters: ActionParameters,
     ) {
         val app = context.applicationContext as BabyLogApp
-        if (parameters[kindKey] == "WAKE") app.repository.finishSleep()
-        else app.repository.beginSleep()
+        when (parameters[kindKey]) {
+            "WAKE" ->
+                parameters[sleepIdKey]?.let { app.repository.finishSleep(expectedRemoteId = it) }
+            "SLEEP" -> app.repository.beginSleep()
+        }
         app.familySync.syncFromQuickAction()
     }
 }
@@ -251,7 +253,7 @@ private fun SleepSquare(ui: WidgetUi) {
             .appWidgetBackground()
             .background(accentColor)
             .cornerRadius(24.dp)
-            .clickable(actionRunCallback<SleepAction>(actionParametersOf(kindKey to item.command)))
+            .clickable(actionRunCallback<SleepAction>(sleepActionParameters(item)))
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -286,7 +288,7 @@ private fun SleepButton(item: WidgetButton, modifier: GlanceModifier) {
             .height(48.dp)
             .background(accentColor)
             .cornerRadius(16.dp)
-            .clickable(actionRunCallback<SleepAction>(actionParametersOf(kindKey to item.command))),
+            .clickable(actionRunCallback<SleepAction>(sleepActionParameters(item))),
         contentAlignment = Alignment.Center,
     ) {
         Text(

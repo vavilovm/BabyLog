@@ -107,4 +107,27 @@ class SleepConflictResolverTest {
         assertTrue(projected.none { it.syncState == SyncState.CONFLICT })
         assertEquals("c", projected.single { it.endedAt == null }.remoteId)
     }
+
+    @Test
+    fun shortOverlapAtTheWakeKeepsBothRecordsVisibleAsConflicted() {
+        val minute = 60_000L
+        val projected =
+            SleepConflictResolver.project(
+                listOf(sleep("a", 0, 31 * minute), sleep("b", 30 * minute, 60 * minute)),
+                90 * minute,
+            )
+        assertEquals(listOf("a", "b"), projected.map { it.remoteId })
+        assertTrue(projected.all { it.syncState == SyncState.CONFLICT })
+    }
+
+    @Test
+    fun nearbyCaregiverStartsKeepTheEarliestWake() {
+        val minute = 60_000L
+        val projected =
+            SleepConflictResolver.project(
+                listOf(sleep("a", 0, 60 * minute), sleep("b", 5 * minute, 50 * minute)),
+                90 * minute,
+            )
+        assertEquals(50 * minute, projected.single().endedAt)
+    }
 }

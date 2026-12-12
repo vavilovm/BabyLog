@@ -98,11 +98,6 @@ internal fun SleepChart(
     val textMeasurer = rememberTextMeasurer()
     val barTextStyle = MaterialTheme.typography.labelSmall
     Column(modifier.testTag("sleep-chart"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            "${selectedDay.format(DateTimeFormatter.ofPattern("dd.MM"))} · Дневной сон: ${duration(daytimeSleepTotal(validSessions, selectedDay, now, zone))}",
-            Modifier.testTag("sleep-chart-day-total"),
-            style = MaterialTheme.typography.titleSmall,
-        )
         val inspected = inspection
         val inspectedAxis = inspected?.let { SleepDayAxis(it.first, zone) }
         val inspectedTime =
@@ -117,17 +112,26 @@ internal fun SleepChart(
                     it.sleepRecordVersion == 1 && it.startedAt <= time && (it.endedAt ?: now) > time
                 }
             }
-        Text(
-            if (inspected != null && inspectedAxis != null && inspectedTime != null)
-                "${Instant.ofEpochMilli(inspectedTime).atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM"))} · ${graphClock(inspectedTime, zone, inspectedAxis.changesOffset)}" +
-                    (inspectedSleep?.let {
-                        " · сон ${graphClock(it.startedAt, zone, inspectedAxis.changesOffset)} — ${it.endedAt?.let { end -> graphClock(end, zone, inspectedAxis.changesOffset) } ?: "сейчас"}"
-                    } ?: "")
-            else "Время появится при наведении или удержании",
-            modifier = Modifier.testTag("sleep-chart-time").heightIn(min = 32.dp),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        Box(Modifier.fillMaxWidth().heightIn(min = 36.dp)) {
+            if (inspected == null) {
+                Text(
+                    "${selectedDay.format(DateTimeFormatter.ofPattern("dd.MM"))} · Дневной сон: ${duration(daytimeSleepTotal(validSessions, selectedDay, now, zone))}",
+                    Modifier.testTag("sleep-chart-day-total"),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            Text(
+                if (inspected != null && inspectedAxis != null && inspectedTime != null)
+                    "${Instant.ofEpochMilli(inspectedTime).atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM"))} · ${graphClock(inspectedTime, zone, inspectedAxis.changesOffset)}" +
+                        (inspectedSleep?.let {
+                            " · сон ${graphClock(it.startedAt, zone, inspectedAxis.changesOffset)} — ${it.endedAt?.let { end -> graphClock(end, zone, inspectedAxis.changesOffset) } ?: "сейчас"}"
+                        } ?: "")
+                else "",
+                modifier = Modifier.testTag("sleep-chart-time").fillMaxWidth(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         val chartDays = sleepChartDays(forecast, now, zone, days, current)
         chartDays.forEachIndexed { index, day ->
             val axis = SleepDayAxis(day, zone)
@@ -152,7 +156,7 @@ internal fun SleepChart(
                 SleepChartTimeAxis(axis, viewport, zone)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    day.format(DateTimeFormatter.ofPattern("dd.MM")),
+                    day.format(DateTimeFormatter.ofPattern("EE dd", java.util.Locale("ru"))),
                     Modifier.width(54.dp)
                         .heightIn(min = 38.dp)
                         .clip(RoundedCornerShape(6.dp))
@@ -169,6 +173,10 @@ internal fun SleepChart(
                             statisticsDay = day
                         }
                         .wrapContentHeight(),
+                    maxLines = 1,
+                    color =
+                        if (day.dayOfWeek.value >= 6) MaterialTheme.colorScheme.tertiary
+                        else MaterialTheme.colorScheme.onSurface,
                     fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
                     style = MaterialTheme.typography.labelSmall,
                 )
@@ -639,7 +647,7 @@ private fun SleepChartTimeAxis(axis: SleepDayAxis, viewport: SleepChartViewport,
 internal fun SleepChartPeriod(days: Int, onChange: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        TextButton(onClick = { expanded = true }) { Text("Период: $days дней ▾") }
+        TextButton(onClick = { expanded = true }) { Text("За $days дней ▾") }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             listOf(7, 14, 30).forEach { count ->
                 DropdownMenuItem(

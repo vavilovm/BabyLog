@@ -211,7 +211,11 @@ class SleepChartScreenshotTest {
     @Test
     fun sleepEditor_timeAndDateShortcuts() =
         paparazzi.snapshot {
-            BabyTheme { SleepEntryDialog(events.first(), zone, {}, { _, _ -> }, {}) }
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalInspectionMode provides true
+            ) {
+                BabyTheme { SleepEntryDialog(events.first(), zone, {}, { _, _ -> }, {}) }
+            }
         }
 
     @Test

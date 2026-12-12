@@ -53,7 +53,15 @@ class StartupTest {
         compose.onNodeWithContentDescription("Настройки").performClick()
         compose.onNodeWithText("Update app").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Готово").performClick()
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(4)
+        compose.onNodeWithText("Журнал").performClick()
+        compose.onNodeWithText("Для ИИ / CSV").assertIsDisplayed().performClick()
+        compose.onNodeWithText("14 дней").performScrollTo().performClick()
+        compose.onNodeWithText("Сон за последние 14 дн.", substring = true).assertExists()
+        compose.onNodeWithText("Полный CSV…").performScrollTo().performClick()
+        compose.onNodeWithText("Экспорт полного журнала?").assertExists()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithText("Закрыть").performClick()
+        compose.onNodeWithText("Ритм").performClick()
         compose.waitUntil(5_000) {
             compose
                 .onAllNodesWithContentDescription("сон 01:00 — 02:00", substring = true)

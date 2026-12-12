@@ -12,6 +12,30 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class TimedSleepTest {
     @Test
+    fun restoreSkipsDuplicatesAndRollsBackInvalidInput() = runTest {
+        val db =
+            Room.inMemoryDatabaseBuilder(
+                    ApplicationProvider.getApplicationContext(),
+                    BabyDatabase::class.java,
+                )
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val repo = BabyLogRepository(db)
+            repo.recordSleep(2000, 3000)
+            val rows = listOf(3000L to 4000L, 1000L to 2000L, 1500L to 2100L, 2700L to 3200L)
+            assertEquals(2, repo.restoreSleeps(rows))
+            assertEquals(0, repo.restoreSleeps(rows))
+            assertTrue(
+                runCatching { repo.restoreSleeps(listOf(5000L to 6000L, 7000L to 6500L)) }.isFailure
+            )
+            assertEquals(3, db.events().sleepSnapshot(0).size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun onlyWakeActionsAreMarkedForEarliestWakeResolution() = runTest {
         val db =
             Room.inMemoryDatabaseBuilder(
@@ -203,6 +227,79 @@ class TimedSleepTest {
             )
             repo.deleteEvent(dao.sleepSnapshot(0).first())
             assertEquals(1, dao.allForTest().size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun staleWakeEditAndDeleteLeaveTheCurrentSleepUntouched() = runTest {
+        val db =
+            Room.inMemoryDatabaseBuilder(
+                    ApplicationProvider.getApplicationContext(),
+                    BabyDatabase::class.java,
+                )
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val dao = db.events()
+            val repo = BabyLogRepository(db)
+            repo.beginSleep(1000)
+            val first = dao.activeSleep()!!
+            repo.finishSleep(2000, expectedRemoteId = first.remoteId)
+            repo.beginSleep(3000)
+            val next = dao.activeSleep()!!
+            assertNull(repo.finishSleep(4000, expectedRemoteId = first.remoteId))
+            assertTrue(
+                runCatching { repo.updateEvent(first.copy(startedAt = 900), first) }.isFailure
+            )
+            assertTrue(runCatching { repo.deleteEvent(first) }.isFailure)
+            assertTrue(runCatching { repo.recordSleep(1500, 2500) }.isFailure)
+            assertEquals(next, dao.activeSleep())
+            assertEquals(2, dao.allForTest().size)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun sleepUndoRestoresTheSameRecordAndCanOnlyBeAppliedOnce() = runTest {
+        val db =
+            Room.inMemoryDatabaseBuilder(
+                    ApplicationProvider.getApplicationContext(),
+                    BabyDatabase::class.java,
+                )
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val dao = db.events()
+            val repo = BabyLogRepository(db)
+            dao.putMembership(
+                FamilyMembership(householdId = "family", memberId = "parent", displayName = "Мама")
+            )
+            val start = repo.beginSleep(1000)!!
+            val active = dao.activeSleep()!!
+            val wake = repo.finishSleep(2000, expectedRemoteId = active.remoteId)!!
+            assertFalse(repo.undo(start))
+            assertTrue(repo.undo(wake))
+            assertFalse(repo.undo(wake))
+            assertEquals(active.remoteId, dao.activeSleep()!!.remoteId)
+
+            val deleted = repo.deleteEvent(dao.activeSleep()!!)!!
+            assertNull(dao.activeSleep())
+            assertTrue(repo.undo(deleted))
+            assertEquals(active.remoteId, dao.activeSleep()!!.remoteId)
+            val restore = dao.pending().last()
+            assertEquals("SLEEP_SAVE_V1", restore.command)
+            val payload = org.json.JSONObject(restore.payload)
+            assertEquals(active.remoteId, payload.getString("remoteId"))
+            assertTrue(payload.isNull("deletedAt"))
+            assertTrue(payload.isNull("endedAt"))
+
+            val original = dao.activeSleep()!!
+            val edit = repo.updateEvent(original.copy(startedAt = 1100), original)!!
+            assertTrue(repo.undo(edit))
+            assertEquals(1000L, dao.activeSleep()!!.startedAt)
         } finally {
             db.close()
         }

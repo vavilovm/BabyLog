@@ -15,9 +15,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -40,36 +38,84 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .onEach { profileLoaded.value = true }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
     val sleepEvents =
-        flow {
-                while (kotlinx.coroutines.currentCoroutineContext().isActive) {
-                    emit(System.currentTimeMillis() - 32L * 86_400_000)
-                    delay(3_600_000)
-                }
-            }
-            .flatMapLatest(dao::observeSleep)
+        dao.observeSleep(Long.MIN_VALUE)
+            .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun beginSleep() = launchAction {
-        repository.beginSleep()
+    internal val undoActions = MutableSharedFlow<Pair<String, EventUndo>>(extraBufferCapacity = 1)
+    val saving = MutableStateFlow(false)
+    val saveError = MutableStateFlow<String?>(null)
+
+    private fun change(
+        message: String,
+        done: () -> Unit = {},
+        note: String? = null,
+        block: suspend () -> EventUndo?,
+    ) {
+        if (!saving.compareAndSet(false, true)) return
+        saveError.value = null
+        viewModelScope.launch {
+            try {
+                familyResult { block() }
+                    .onSuccess { token ->
+                        if (token == null) {
+                            saveError.value = "Запись уже изменилась. Проверьте журнал."
+                        } else {
+                            if (note != null) {
+                                val key = "note-" + token.after.minOf { it.remoteId }
+                                previousNote =
+                                    Triple(token, key, babyApp.journal.getString(key, null))
+                                babyApp.journal.edit().putString(key, note).apply()
+                            }
+                            done()
+                            undoActions.emit(message to token)
+                            launchAction { sync() }
+                        }
+                    }
+                    .onFailure { saveError.value = it.message ?: "Не удалось сохранить запись" }
+            } finally {
+                saving.value = false
+            }
+        }
+    }
+
+    private var previousNote: Triple<EventUndo, String, String?>? = null
+
+    internal fun undo(token: EventUndo) = launchAction {
+        if (!repository.undo(token)) error("Запись изменилась. Проверьте журнал.")
+        previousNote
+            ?.takeIf { it.first === token }
+            ?.let { babyApp.journal.edit().putString(it.second, it.third).apply() }
         sync()
     }
 
-    fun finishSleep() = launchAction {
-        repository.finishSleep()
-        sync()
-    }
+    fun logTransition(active: BabyEvent?, time: Long, done: () -> Unit) =
+        change(if (active == null) "Сон начался" else "Сон завершён", done) {
+            if (active == null) repository.beginSleep(time)
+            else repository.finishSleep(time, active.remoteId)
+        }
 
-    fun recordSleep(start: Long, end: Long) = launchAction {
-        repository.recordSleep(start, end)
-        sync()
-    }
+    fun saveSleep(original: BabyEvent?, start: Long, end: Long?, note: String, done: () -> Unit) =
+        change("Запись сохранена", done, note) {
+            if (original == null) repository.recordSleep(start, requireNotNull(end))
+            else
+                repository.updateEvent(
+                    original.copy(startedAt = start, endedAt = end, sleepRecordVersion = 1),
+                    original,
+                )
+        }
 
-    fun saveProfile(birthday: String, dueDate: String?, rhythmZoneId: String) = launchAction {
-        repository.saveProfile(
-            BabyProfile(birthday = birthday, dueDate = dueDate, rhythmZoneId = rhythmZoneId)
-        )
-        sync()
-    }
+    fun removeSleep(event: BabyEvent, done: () -> Unit) =
+        change("Запись удалена", done) { repository.deleteEvent(event) }
+
+    fun saveProfile(birthday: String, dueDate: String?, rhythmZoneId: String, done: () -> Unit) =
+        launchAction {
+            repository.saveProfile(
+                BabyProfile(birthday = birthday, dueDate = dueDate, rhythmZoneId = rhythmZoneId)
+            )
+            done()
+            sync()
+        }
 
     private val historyLimit = MutableStateFlow(100)
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)

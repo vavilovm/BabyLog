@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +53,14 @@ private fun statDuration(ms: Long): String {
 internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
     val calendarToday = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val today = currentSleepDate(sessions, now, zone)
+    val context = LocalContext.current
+    val prefs =
+        remember(context) {
+            context.getSharedPreferences("sleep_statistics", android.content.Context.MODE_PRIVATE)
+        }
+    var incompleteDays by remember {
+        mutableStateOf(prefs.getStringSet("incomplete_days", emptySet())?.toSet().orEmpty())
+    }
     val history =
         remember(sessions, now, zone, today) {
             (14 downTo 0).map {
@@ -76,8 +85,13 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
         selectedDate = chosen.day.plusWeeks((offset - next).toLong()).toString()
         weekOffset = next
     }
-    val average = sleepPeriodAverage(history.drop(7).dropLast(1), today)
-    val previous = sleepPeriodAverage(history.take(7), today)
+    val average =
+        sleepPeriodAverage(
+            history.drop(7).dropLast(1).filterNot { it.day.toString() in incompleteDays },
+            today,
+        )
+    val previous =
+        sleepPeriodAverage(history.take(7).filterNot { it.day.toString() in incompleteDays }, today)
     val dayColor = MaterialTheme.colorScheme.primary
     val nightColor = MaterialTheme.colorScheme.tertiary
     var definitions by remember { mutableStateOf(false) }
@@ -209,15 +223,46 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
                             style = MaterialTheme.typography.labelSmall,
                             maxLines = 1,
                         )
+                        Text(
+                            day.day.dayOfWeek.getDisplayName(
+                                java.time.format.TextStyle.SHORT,
+                                java.util.Locale("ru"),
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                            color =
+                                if (
+                                    day.day.dayOfWeek in
+                                        listOf(
+                                            java.time.DayOfWeek.SATURDAY,
+                                            java.time.DayOfWeek.SUNDAY,
+                                        )
+                                )
+                                    MaterialTheme.colorScheme.tertiary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
                     }
                 }
             }
             SleepDayDetails(chosen, calendarToday)
+            val chosenKey = chosen.day.toString()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = chosenKey in incompleteDays,
+                    onCheckedChange = { checked ->
+                        incompleteDays =
+                            if (checked) incompleteDays + chosenKey else incompleteDays - chosenKey
+                        prefs.edit().putStringSet("incomplete_days", incompleteDays).apply()
+                    },
+                    modifier = Modifier.testTag("sleep-day-incomplete-toggle"),
+                )
+                Text("День записан не полностью", style = MaterialTheme.typography.bodySmall)
+            }
             average?.let {
                 HorizontalDivider()
                 Text("В среднем за день", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "${it.days} из последних 7 завершённых дней с записями",
+                    "${it.days} завершённых дней с записями",
                     style = MaterialTheme.typography.labelSmall,
                 )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -230,6 +275,29 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
                         nightColor,
                     )
                 }
+                if (it.days < 4)
+                    Text(
+                        "Мало данных для надёжной средней (нужно хотя бы 4 дня).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                val cutoff = today.minusDays(14)
+                val timing =
+                    usualSleepTimes(
+                        sessions.filter { event ->
+                            val date = sleepDate(event.startedAt, zone)
+                            date >= cutoff && date < today && date.toString() !in incompleteDays
+                        },
+                        now,
+                        zone,
+                    )
+                if (timing.bedtimeMinute != null || timing.wakeMinute != null) {
+                    fun clockMinute(value: Int) = "%02d:%02d".format(value / 60, value % 60)
+                    Text(
+                        "Обычно: ${timing.bedtimeMinute?.let { "отбой около ${clockMinute(it)}" } ?: ""}${if (timing.bedtimeMinute != null && timing.wakeMinute != null) " · " else ""}${timing.wakeMinute?.let { "подъём около ${clockMinute(it)}" } ?: ""}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
                 previous?.let { prior ->
                     val difference = it.totalMs - prior.totalMs
                     Text(
@@ -240,6 +308,11 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
                     )
                 }
             }
+                ?: Text(
+                    "Мало данных для средней: нужны завершённые дни с записями.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
         }
     }
     if (definitions)

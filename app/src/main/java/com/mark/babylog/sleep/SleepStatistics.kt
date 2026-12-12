@@ -96,3 +96,23 @@ fun sleepPeriodAverage(days: List<SleepDayStatistics>, today: LocalDate): SleepP
         recorded.sumOf { it.nighttimeMs } / recorded.size,
     )
 }
+
+/** Median local clock time for nighttime starts and morning ends in the supplied period. */
+data class UsualSleepTimes(val bedtimeMinute: Int?, val wakeMinute: Int?)
+
+fun usualSleepTimes(sessions: List<BabyEvent>, now: Long, zone: ZoneId): UsualSleepTimes {
+    val bedtimes = mutableListOf<Int>()
+    val wakes = mutableListOf<Int>()
+    sessions
+        .filter { it.sleepRecordVersion == 1 && it.endedAt != null && it.endedAt <= now }
+        .forEach { event ->
+            val start = Instant.ofEpochMilli(event.startedAt).atZone(zone)
+            val end = Instant.ofEpochMilli(event.endedAt!!).atZone(zone)
+            if (start.hour >= 18) bedtimes += start.hour * 60 + start.minute
+            if (end.hour in 4..11 && end.toLocalDate() != start.toLocalDate())
+                wakes += end.hour * 60 + end.minute
+        }
+    fun median(values: List<Int>): Int? =
+        values.sorted().takeIf { it.isNotEmpty() }?.let { it[it.size / 2] }
+    return UsualSleepTimes(median(bedtimes), median(wakes))
+}

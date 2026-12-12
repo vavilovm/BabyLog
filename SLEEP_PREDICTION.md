@@ -8,8 +8,9 @@ profile, independently from events.
 
 ## Shared sleep records
 
-Overlapping caregiver records with a common sleep window are displayed as one
-session: the earliest start and earliest known wake win. A known wake also bounds
+Records with a shared window are flagged for review if the starts are at least
+one minute apart and their separation exceeds the common window. For other
+overlapping records with a common window the journal shows one session: the earliest start and earliest known wake win. A known wake also bounds
 older open starts, so they cannot swallow the next nap. Chains of completed
 records without one common window, invalid times, and future times require review;
 a card above the sleep timer opens the affected records directly.
@@ -223,8 +224,16 @@ refresh period. Real overlaps and sync conflicts still appear in history.
 
 The elapsed-duration leaf owns its one-second clock and uses `derivedStateOf` to
 show seconds for the first minute, then hours/minutes. It does not invalidate the whole screen each second.
-Prediction
-refresh stays at 15 seconds; the chart and totals receive minute time inputs.
+The screen checks for validity boundaries every 15 seconds and refreshes the
+forecast on minute ticks and journal, profile or zone changes. The model sees
+a bounded history while the journal can display older entries.
+
+The Rhythm tab compares the first and most recent next-sleep estimates shown on
+this device against the following logged onset. It uses adjacent valid sessions
+with a 5-minute to 8-hour gap and requires the onset to follow the displayed
+estimate. Scores reflect edits and undo. The local sample is limited to 300
+wake periods over 90 days. These mean absolute errors are independent of the
+model's retrospective calibration.
 Historical session validation is remembered until events or start/end validity
 boundaries change. Timezone broadcasts invalidate zone-dependent calculations;
 aligned clock ticks retain midnight rollover. The chart uses one shared tick list
@@ -237,7 +246,7 @@ an unobserved outbox does not imply that it is empty. Last successful sync survi
 process recreation. Cancellation propagates through sync, batch/legacy requests,
 realtime handlers, and family action results; it does not become a retry/failure.
 
-Review actual before/after renders in [the preview gallery](art/dashboard-review/README.md).
+Review the current [dashboard and chart renders](app/src/test/snapshots/images/).
 
-Recorded graph blocks have no inline start-time text. Time remains available on
+Wide recorded graph blocks show their start time. Time also appears on
 the axis, in accessibility descriptions, and in history.

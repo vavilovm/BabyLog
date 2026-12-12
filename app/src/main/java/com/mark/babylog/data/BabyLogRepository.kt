@@ -11,9 +11,15 @@ class BabyLogRepository(
     val dao = db.events()
     val membership = dao.observeMembership()
 
-    suspend fun beginSleep(time: Long = System.currentTimeMillis()) =
+    suspend fun beginSleep(time: Long = System.currentTimeMillis()): EventUndo? =
         db.withTransaction {
-            if (dao.activeSleep() != null) return@withTransaction
+            val now = System.currentTimeMillis()
+            require(time <= now) { "Проверьте время сна" }
+            val snapshot = dao.sleepSnapshot(Long.MIN_VALUE)
+            if (
+                snapshot.any { it.sleepRecordVersion == 1 && (it.endedAt ?: Long.MAX_VALUE) > time }
+            )
+                return@withTransaction null
             val owner = dao.membership()
             val event =
                 BabyEvent(
@@ -29,39 +35,88 @@ class BabyLogRepository(
                 )
             val saved = event.copy(id = dao.insert(event))
             enqueue("SLEEP_START_V1", saved, time)
+            EventUndo(owner?.householdId, emptyList(), listOf(saved))
         }
 
     suspend fun finishSleep(
         time: Long = System.currentTimeMillis(),
         expectedRemoteId: String? = null,
-    ) =
+    ): EventUndo? =
         db.withTransaction {
-            val active = dao.activeSleep() ?: return@withTransaction
+            val raw = dao.rawSleepSnapshot()
+            val now = System.currentTimeMillis()
+            val resolutions = SleepConflictResolver.resolve(raw, now)
+            val active =
+                SleepConflictResolver.project(raw, resolutions, now).firstOrNull {
+                    it.isActiveSleep(now)
+                } ?: return@withTransaction null
             if (expectedRemoteId != null && active.remoteId != expectedRemoteId)
-                return@withTransaction
+                return@withTransaction null
             require(time > active.startedAt) { "Пробуждение должно быть позже начала сна" }
-            updateEvent(active.copy(endedAt = time), wakeTap = true)
+            val sources = sleepSources(active, raw, resolutions)
+            writeUpdates(active.copy(endedAt = time), sources, wakeTap = true)
         }
 
-    suspend fun recordSleep(start: Long, end: Long) {
-        require(start < end && end <= System.currentTimeMillis()) { "Проверьте время сна" }
-        val owner = dao.membership()
+    suspend fun recordSleep(start: Long, end: Long): EventUndo =
         db.withTransaction {
-            val event =
-                BabyEvent(
-                    type = EventType.SLEEP,
-                    detail = "BACK",
-                    startedAt = start,
-                    endedAt = end,
-                    sleepRecordVersion = 1,
-                    householdId = owner?.householdId,
-                    authorId = owner?.memberId,
-                    authorName = owner?.displayName,
-                    syncState = if (owner == null) SyncState.LOCAL_ONLY else SyncState.PENDING,
-                )
-            val saved = event.copy(id = dao.insert(event))
-            enqueue("SLEEP_SAVE_V1", saved, saved.updatedAt)
+            require(start < end && end <= System.currentTimeMillis()) { "Проверьте время сна" }
+            require(
+                dao.sleepSnapshot(Long.MIN_VALUE).none {
+                    it.sleepRecordVersion == 1 &&
+                        it.startedAt < end &&
+                        (it.endedAt ?: Long.MAX_VALUE) > start
+                }
+            ) {
+                "Этот период пересекается с другой записью сна"
+            }
+            insertCompletedSleep(start, end, dao.membership())
         }
+
+    /** Restore against a single consistent journal, including concurrent family pulls. */
+    suspend fun restoreSleeps(intervals: List<Pair<Long, Long>>): Int =
+        db.withTransaction {
+            val existing = dao.sleepSnapshot(Long.MIN_VALUE).filter { it.sleepRecordVersion == 1 }
+            val owner = dao.membership()
+            val now = System.currentTimeMillis()
+            var index = 0
+            var lastEnd = Long.MIN_VALUE
+            var added = 0
+            for ((start, end) in intervals.sortedBy { it.first }) {
+                require(start >= 0 && start < end && end <= now) { "Проверьте время сна" }
+                if (start < lastEnd) continue
+                while (
+                    index < existing.size && (existing[index].endedAt ?: Long.MAX_VALUE) <= start
+                ) index++
+                if (index < existing.size && existing[index].startedAt < end) continue
+                insertCompletedSleep(start, end, owner)
+                lastEnd = end
+                added++
+            }
+            added
+        }
+
+    private suspend fun insertCompletedSleep(
+        start: Long,
+        end: Long,
+        owner: FamilyMembership?,
+    ): EventUndo {
+
+        val event =
+            BabyEvent(
+                type = EventType.SLEEP,
+                detail = "BACK",
+                startedAt = start,
+                endedAt = end,
+                sleepRecordVersion = 1,
+                householdId = owner?.householdId,
+                authorId = owner?.memberId,
+                authorName = owner?.displayName,
+                syncState = if (owner == null) SyncState.LOCAL_ONLY else SyncState.PENDING,
+            )
+
+        val saved = event.copy(id = dao.insert(event))
+        enqueue("SLEEP_SAVE_V1", saved, saved.updatedAt)
+        return EventUndo(owner?.householdId, emptyList(), listOf(saved))
     }
 
     suspend fun saveProfile(profile: BabyProfile) =
@@ -173,74 +228,215 @@ class BabyLogRepository(
     suspend fun stop(time: Long = System.currentTimeMillis()) =
         db.withTransaction { dao.stopActive(time)?.let { enqueue("STOP", it, time) } }
 
-    suspend fun updateEvent(event: BabyEvent) = updateEvent(event, wakeTap = false)
-
-    private suspend fun updateEvent(event: BabyEvent, wakeTap: Boolean) =
+    suspend fun updateEvent(event: BabyEvent, expected: BabyEvent? = null): EventUndo? =
         db.withTransaction {
-            val sources = sleepSources(event)
-            sources.forEach { source ->
-                updateSingleEvent(
-                    source.copy(
-                        startedAt = event.startedAt,
-                        endedAt = event.endedAt,
-                        detail = event.detail,
-                        sleepRecordVersion = event.sleepRecordVersion,
-                    ),
-                    wakeTap,
-                )
+            if (event.sleepRecordVersion != 1) {
+                val current = dao.byId(event.id)
+                checkCurrent(current, expected ?: event, compareSchedule = expected != null)
+                writeUpdates(event, listOf(requireNotNull(current)))
+                return@withTransaction null
             }
+            val now = System.currentTimeMillis()
+            val raw = dao.rawSleepSnapshot()
+            val resolutions = SleepConflictResolver.resolve(raw, now)
+            val projected = SleepConflictResolver.project(raw, resolutions, now)
+            val current = projected.firstOrNull { it.remoteId == event.remoteId }
+            checkCurrent(current, expected ?: event, compareSchedule = expected != null)
+            val sources = sleepSources(requireNotNull(current), raw, resolutions)
+            requireNoNewSleepOverlap(
+                event,
+                current.takeIf { it.sleepRecordVersion == 1 },
+                projected.filter { it.remoteId != event.remoteId },
+            )
+            writeUpdates(event, sources)
         }
 
-    private suspend fun sleepSources(event: BabyEvent): List<BabyEvent> {
-        if (event.type != EventType.SLEEP || event.sleepRecordVersion != 1) return listOf(event)
-        val resolution =
-            SleepConflictResolver.resolve(dao.rawSleepSnapshot(), System.currentTimeMillis())
-                .firstOrNull {
-                    it.merged.remoteId == event.remoteId ||
-                        it.duplicates.any { source -> source.remoteId == event.remoteId }
-                } ?: return listOf(event)
-        val ids = (listOf(resolution.merged) + resolution.duplicates).map { it.remoteId }
-        return dao.byRemoteIds(ids)
+    private fun checkCurrent(current: BabyEvent?, expected: BabyEvent, compareSchedule: Boolean) {
+        require(
+            current != null &&
+                current.deletedAt == null &&
+                current.id == expected.id &&
+                current.remoteId == expected.remoteId &&
+                current.updatedAt == expected.updatedAt &&
+                (!compareSchedule || sameEventVersion(current, expected))
+        ) {
+            "Запись изменилась. Откройте её снова."
+        }
     }
 
-    private suspend fun updateSingleEvent(event: BabyEvent, wakeTap: Boolean) =
-        db.withTransaction {
-            val owner = dao.membership()
-            val changed =
-                event.copy(
-                    updatedAt = System.currentTimeMillis(),
+    private fun sameEventVersion(first: BabyEvent, second: BabyEvent): Boolean =
+        first.id == second.id &&
+            first.remoteId == second.remoteId &&
+            first.householdId == second.householdId &&
+            first.updatedAt == second.updatedAt &&
+            first.startedAt == second.startedAt &&
+            first.endedAt == second.endedAt &&
+            first.detail == second.detail &&
+            first.type == second.type &&
+            first.sleepRecordVersion == second.sleepRecordVersion &&
+            first.deletedAt == second.deletedAt
+
+    private fun sleepSources(
+        event: BabyEvent,
+        raw: List<BabyEvent>,
+        resolutions: List<SleepConflictResolver.Resolution>,
+    ): List<BabyEvent> {
+        val resolution = resolutions.firstOrNull { it.merged.remoteId == event.remoteId }
+        val ids =
+            resolution?.duplicates.orEmpty().mapTo(mutableSetOf(event.remoteId)) { it.remoteId }
+        return raw.filter { it.remoteId in ids }
+    }
+
+    private fun requireNoNewSleepOverlap(
+        changed: BabyEvent,
+        before: BabyEvent?,
+        otherEvents: List<BabyEvent>,
+    ) {
+        require(!createsSleepOverlap(changed, before, otherEvents)) {
+            "Этот период пересекается с другой записью сна"
+        }
+    }
+
+    private fun createsSleepOverlap(
+        changed: BabyEvent,
+        before: BabyEvent?,
+        otherEvents: List<BabyEvent>,
+    ): Boolean =
+        otherEvents.any { other ->
+            if (other.sleepRecordVersion != 1) return@any false
+            val overlapStart = maxOf(changed.startedAt, other.startedAt)
+            val overlapEnd =
+                minOf(changed.endedAt ?: Long.MAX_VALUE, other.endedAt ?: Long.MAX_VALUE)
+            overlapStart < overlapEnd &&
+                (before == null ||
+                    overlapStart < before.startedAt ||
+                    overlapEnd > (before.endedAt ?: Long.MAX_VALUE))
+        }
+
+    private fun nextVersion(previous: Long, now: Long): Long =
+        maxOf(now, previous.coerceAtMost(Long.MAX_VALUE - 1) + 1)
+
+    private suspend fun writeUpdates(
+        event: BabyEvent,
+        sources: List<BabyEvent>,
+        wakeTap: Boolean = false,
+    ): EventUndo {
+        val now = System.currentTimeMillis()
+        require(
+            event.startedAt <= now &&
+                (event.endedAt == null || event.endedAt <= now) &&
+                (event.endedAt == null ||
+                    if (event.sleepRecordVersion == 1) event.endedAt > event.startedAt
+                    else event.endedAt >= event.startedAt)
+        ) {
+            "Проверьте время сна"
+        }
+        val owner = dao.membership()
+        val state = if (owner == null) SyncState.LOCAL_ONLY else SyncState.PENDING
+        val changed =
+            sources.map { source ->
+                source.copy(
+                    startedAt = event.startedAt,
+                    endedAt = event.endedAt,
+                    detail = event.detail,
+                    sleepRecordVersion = event.sleepRecordVersion,
+                    updatedAt = nextVersion(source.updatedAt, now),
                     authorId = owner?.memberId,
                     authorName = owner?.displayName,
-                    syncState = if (owner == null) SyncState.LOCAL_ONLY else SyncState.PENDING,
+                    syncState = state,
                 )
-            require(
-                changed.startedAt <= changed.updatedAt &&
-                    (changed.endedAt == null || changed.endedAt <= changed.updatedAt) &&
-                    (changed.endedAt == null ||
-                        if (changed.sleepRecordVersion == 1) changed.endedAt > changed.startedAt
-                        else changed.endedAt >= changed.startedAt)
-            ) {
-                "Проверьте время сна"
             }
-            dao.update(changed)
+        changed.forEach {
+            dao.update(it)
             enqueue(
-                if (changed.sleepRecordVersion == 1) "SLEEP_SAVE_V1" else "UPDATE",
-                changed,
-                changed.updatedAt,
+                if (it.sleepRecordVersion == 1) "SLEEP_SAVE_V1" else "UPDATE",
+                it,
+                it.updatedAt,
                 wakeTap,
             )
         }
+        return EventUndo(owner?.householdId, sources, changed)
+    }
 
-    suspend fun deleteEvent(event: BabyEvent) =
-        db.withTransaction { sleepSources(event).forEach { deleteSingleEvent(it) } }
-
-    private suspend fun deleteSingleEvent(event: BabyEvent) =
+    suspend fun deleteEvent(event: BabyEvent): EventUndo? =
         db.withTransaction {
+            val sources =
+                if (event.sleepRecordVersion == 1) {
+                    val now = System.currentTimeMillis()
+                    val raw = dao.rawSleepSnapshot()
+                    val resolutions = SleepConflictResolver.resolve(raw, now)
+                    val current =
+                        SleepConflictResolver.project(raw, resolutions, now).firstOrNull {
+                            it.remoteId == event.remoteId
+                        }
+                    checkCurrent(current, event, compareSchedule = true)
+                    sleepSources(requireNotNull(current), raw, resolutions)
+                } else {
+                    val current = dao.byId(event.id)
+                    checkCurrent(current, event, compareSchedule = true)
+                    listOf(requireNotNull(current))
+                }
+            val owner = dao.membership()
+            val deleted = sources.map { deleteSingleEvent(it, owner) }
+            if (event.type == EventType.SLEEP) EventUndo(owner?.householdId, sources, deleted)
+            else null
+        }
+
+    private suspend fun deleteSingleEvent(event: BabyEvent, owner: FamilyMembership?): BabyEvent {
+        val now = nextVersion(event.updatedAt, System.currentTimeMillis())
+        val deleted =
+            event.copy(
+                deletedAt = now,
+                updatedAt = now,
+                syncState = if (owner == null) SyncState.LOCAL_ONLY else SyncState.PENDING,
+            )
+        dao.update(deleted)
+        enqueue("DELETE", deleted, now)
+        return deleted
+    }
+
+    suspend fun undo(token: EventUndo): Boolean =
+        db.withTransaction {
+            val owner = dao.membership()
+            if (owner?.householdId != token.householdId) return@withTransaction false
+            val ids = token.after.mapTo(mutableSetOf()) { it.remoteId }
+            val current =
+                ids.chunked(500).flatMap { dao.byRemoteIds(it) }.associateBy { it.remoteId }
+            if (
+                token.after.any { after ->
+                    current[after.remoteId]?.let { sameEventVersion(it, after) } != true
+                }
+            )
+                return@withTransaction false
+            if (token.before.isEmpty()) {
+                token.after.forEach { deleteSingleEvent(it, owner) }
+                return@withTransaction true
+            }
+            val remaining =
+                SleepConflictResolver.project(dao.rawSleepSnapshot().filter { it.remoteId !in ids })
+            if (
+                token.before.any { before ->
+                    val after = current.getValue(before.remoteId).takeIf { it.deletedAt == null }
+                    before.sleepRecordVersion == 1 && createsSleepOverlap(before, after, remaining)
+                }
+            )
+                return@withTransaction false
+
             val now = System.currentTimeMillis()
-            val deleted =
-                event.copy(deletedAt = now, updatedAt = now, syncState = SyncState.PENDING)
-            dao.update(deleted)
-            enqueue("DELETE", deleted, now)
+            val state = if (owner == null) SyncState.LOCAL_ONLY else SyncState.PENDING
+            for (before in token.before) {
+                val restored =
+                    before.copy(
+                        updatedAt = nextVersion(current.getValue(before.remoteId).updatedAt, now),
+                        authorId = owner?.memberId,
+                        authorName = owner?.displayName,
+                        syncState = state,
+                    )
+                dao.update(restored)
+                val command = if (restored.sleepRecordVersion == 1) "SLEEP_SAVE_V1" else "UPDATE"
+                enqueue(command, restored, restored.updatedAt)
+            }
+            true
         }
 
     suspend fun normalizeLegacyActiveFeeding(time: Long = System.currentTimeMillis()) =

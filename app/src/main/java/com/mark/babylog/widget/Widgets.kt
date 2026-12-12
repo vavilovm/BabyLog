@@ -17,6 +17,8 @@ import androidx.glance.text.*
 import com.mark.babylog.BabyLogApp
 import com.mark.babylog.MainActivity
 import com.mark.babylog.data.*
+import com.mark.babylog.sleep.sleepDate
+import com.mark.babylog.sleep.sleepDayStart
 
 data class WidgetButton(val label: String, val command: String, val imageRes: Int? = null)
 
@@ -68,8 +70,9 @@ private suspend fun sleepSurfaceUi(context: Context): WidgetUi {
     val now = System.currentTimeMillis()
     val active = d.activeSleep()
     val zone = java.time.ZoneId.systemDefault()
-    val start = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-    val records = d.sleepSnapshot(start)
+    val day = sleepDate(active?.startedAt ?: now, zone)
+    val records = d.sleepSnapshot(day.atStartOfDay(zone).toInstant().toEpochMilli())
+    val start = sleepDayStart(records, day, now, zone)
     val ui =
         sleepWidgetUi(active ?: d.lastSleep(), now)
             .copy(summary = dailySleepSummary(records, start, now))

@@ -65,7 +65,7 @@ class SleepChartGestureTest {
         compose.onNodeWithContentDescription("Итоги сна за 15.10.2026").performClick()
         compose.onNodeWithText("Статистика сна · 15.10.2026").assertExists()
         compose.onNodeWithText("Бодрствование").assertExists()
-        compose.onNodeWithText("11 ч").assertExists()
+        compose.onNodeWithText("5 ч").assertExists()
         compose.onNodeWithText("Дневных снов: 1").assertExists()
         compose.onNodeWithText("Средний дневной: 2 ч").assertExists()
         compose.onNodeWithText("Макс. подряд: 2 ч").assertExists()

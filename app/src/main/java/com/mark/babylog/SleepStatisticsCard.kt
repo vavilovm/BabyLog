@@ -50,7 +50,8 @@ private fun statDuration(ms: Long): String {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val calendarToday = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val today = currentSleepDate(sessions, now, zone)
     val history =
         remember(sessions, now, zone, today) {
             (14 downTo 0).map {
@@ -58,9 +59,7 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
             }
         }
     var weekOffset by rememberSaveable(today.toString()) { mutableIntStateOf(0) }
-    val earliest =
-        sessions.minOfOrNull { Instant.ofEpochMilli(it.startedAt).atZone(zone).toLocalDate() }
-            ?: today
+    val earliest = sessions.minOfOrNull { sleepDate(it.startedAt, zone) } ?: today
     val maxOffset = (ChronoUnit.DAYS.between(earliest, today).coerceAtLeast(0) / 7).toInt()
     val offset = weekOffset.coerceIn(0, maxOffset)
     val weekEnd = today.minusWeeks(offset.toLong())
@@ -128,7 +127,7 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
                         selectedDate = today.toString()
                     }
                 ) {
-                    Text("К сегодня")
+                    Text("К текущему дню")
                 }
             Text("Шкала до ${scale / HOUR_MS} ч", style = MaterialTheme.typography.labelSmall)
             Row(
@@ -213,7 +212,7 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
                     }
                 }
             }
-            SleepDayDetails(chosen, today)
+            SleepDayDetails(chosen, calendarToday)
             average?.let {
                 HorizontalDivider()
                 Text("В среднем за день", style = MaterialTheme.typography.titleMedium)
@@ -249,7 +248,7 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
             title = { Text("Статистика сна") },
             text = {
                 Text(
-                    "Дневной сон начинается с 06:00 до 18:00, ночной — в остальное время. Сон через полночь сохраняет свой тип, а длительность распределяется между календарными днями. Текущий сон учитывается до настоящего момента. Бодрствование — время дня за вычетом сна: для сегодняшнего дня только до текущего момента. Оно показывается для дней с записями; промежутки без записанного сна считаются бодрствованием. Средние сравнивают последние 7 завершённых дней с предыдущими 7: дни без записей и незавершённый сегодняшний день исключены. «Макс. подряд» — непрерывный сон внутри выбранного дня."
+                    "Ночь относится к дате вечера. Например, сон с 21:00 понедельника до 07:00 вторника целиком засчитывается в понедельник. Если ребёнок снова уснул до 06:00, этот сон относится к той же ночи.\n\nДень начинается в 06:00 или после пробуждения, если ребёнок ещё спит. Сон с началом с 06:00 до 18:00 считается дневным. Бодрствование — время без записанного сна. Текущий сон считаем до настоящего момента.\n\nСредние сравнивают две последние полные недели по 7 дней без учёта дней без записей."
                 )
             },
             confirmButton = { TextButton(onClick = { definitions = false }) { Text("Понятно") } },

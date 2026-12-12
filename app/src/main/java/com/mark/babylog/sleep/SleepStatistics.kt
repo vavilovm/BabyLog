@@ -19,19 +19,40 @@ data class SleepDayStatistics(
         get() = daytimeMs + nighttimeMs
 }
 
-/**
- * Calendar-day totals, classifying each sleep by its local start (06:00–17:59 = nap). Overnight
- * sessions retain their night classification across midnight. Day boundaries use the actual zone so
- * DST days are 23/25 hours. Callers supply validated sessions.
- */
+/** Starts before 06:00 belong to the preceding evening, including returns to sleep. */
+internal fun sleepDate(time: Long, zone: ZoneId): LocalDate {
+    val local = Instant.ofEpochMilli(time).atZone(zone)
+    return local.toLocalDate().minusDays(if (local.hour < 6) 1L else 0L)
+}
+
+internal fun currentSleepDate(sessions: List<BabyEvent>, now: Long, zone: ZoneId): LocalDate {
+    val ongoing =
+        sessions.firstOrNull { it.startedAt <= now && (it.endedAt ?: Long.MAX_VALUE) > now }
+    return sleepDate(ongoing?.startedAt ?: now, zone)
+}
+
+// Move both adjacent boundaries together when a sleep crosses 06:00.
+// This keeps the whole sleep on one day and avoids counting its tail as awake.
+internal fun sleepDayStart(
+    sessions: List<BabyEvent>,
+    day: LocalDate,
+    now: Long,
+    zone: ZoneId,
+): Long {
+    val morning = day.atTime(6, 0).atZone(zone).toInstant().toEpochMilli()
+    val crossing = sessions.firstOrNull { it.startedAt < morning && (it.endedAt ?: now) > morning }
+    return if (crossing == null) morning else minOf(crossing.endedAt ?: now, now)
+}
+
+/** Callers supply validated, non-overlapping sessions. */
 fun sleepDayStatistics(
     sessions: List<BabyEvent>,
     day: LocalDate,
     now: Long,
     zone: ZoneId,
 ): SleepDayStatistics {
-    val start = day.atStartOfDay(zone).toInstant().toEpochMilli()
-    val end = minOf(day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), now)
+    val start = sleepDayStart(sessions, day, now, zone)
+    val end = minOf(sleepDayStart(sessions, day.plusDays(1), now, zone), now)
     var daytime = 0L
     var nighttime = 0L
     var longest = 0L

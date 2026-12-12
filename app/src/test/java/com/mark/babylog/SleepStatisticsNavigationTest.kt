@@ -63,7 +63,7 @@ class SleepStatisticsNavigationTest {
         compose.onNodeWithText("26.10.2026").assertExists()
         compose.onNodeWithText("Бодрствование").assertExists()
         compose.onNodeWithText("22 ч").assertExists()
-        compose.onNodeWithText("К сегодня").performScrollTo().performClick()
+        compose.onNodeWithText("К текущему дню").performScrollTo().performClick()
         compose.onNodeWithTag("sleep-statistics-day-$today").assertIsSelected()
         compose.onNodeWithContentDescription("Следующая неделя").assertIsNotEnabled()
     }

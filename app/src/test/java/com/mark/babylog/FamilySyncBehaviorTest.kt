@@ -3,14 +3,48 @@ package com.mark.babylog
 import com.mark.babylog.sync.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class FamilySyncBehaviorTest {
+    @Test
+    fun quickActionRefreshesImmediatelyAndWaitsForUpload() = runTest {
+        val upload = kotlinx.coroutines.Job()
+        val completion =
+            backgroundScope.launch {
+                kotlinx.coroutines.delay(1500)
+                upload.complete()
+            }
+        awaitQuickActionSync(upload) { assertEquals(0L, testScheduler.currentTime) }
+        assertTrue(completion.isCompleted)
+        assertEquals(1500L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun quickActionReturnsWithoutCancellingSlowUpload() = runTest {
+        val upload = kotlinx.coroutines.Job()
+        awaitQuickActionSync(upload) { kotlinx.coroutines.delay(750) }
+        assertEquals(5000L, testScheduler.currentTime)
+        assertTrue(upload.isActive)
+        upload.cancel()
+    }
+
+    @Test
+    fun stalledSyncCanRetryWithoutReportingFalseSuccess() = runTest {
+        val status = MutableStateFlow(FamilySyncStatus(lastSyncedAt = 123))
+        assertFalse(runFamilySync(status) { kotlinx.coroutines.awaitCancellation() })
+        assertEquals(123L, status.value.lastSyncedAt)
+        assertFalse(status.value.running)
+        assertTrue(runFamilySync(status, now = { 456 }) {})
+        assertEquals(456L, status.value.lastSyncedAt)
+    }
+
     @Test
     fun batchCancellationNeverFallsBackOrFailsAnOperation() = runTest {
         val cancelled = CancellationException("cancelled")

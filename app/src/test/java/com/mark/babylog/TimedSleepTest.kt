@@ -12,6 +12,35 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class TimedSleepTest {
     @Test
+    fun onlyWakeActionsAreMarkedForEarliestWakeResolution() = runTest {
+        val db =
+            Room.inMemoryDatabaseBuilder(
+                    ApplicationProvider.getApplicationContext(),
+                    BabyDatabase::class.java,
+                )
+                .allowMainThreadQueries()
+                .build()
+        try {
+            val dao = db.events()
+            dao.putMembership(
+                FamilyMembership(householdId = "family", memberId = "parent", displayName = "Мама")
+            )
+            val repo = BabyLogRepository(db)
+            repo.beginSleep(1000)
+            repo.finishSleep(3000)
+            repo.updateEvent(dao.sleepSnapshot(0).single().copy(endedAt = 4000))
+            val saves =
+                dao.pending()
+                    .filter { it.command == "SLEEP_SAVE_V1" }
+                    .map { org.json.JSONObject(it.payload) }
+            assertEquals(listOf(true, false), saves.map { it.optBoolean("wakeTap") })
+            assertEquals(listOf(3000L, 4000L), saves.map { it.getLong("endedAt") })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
     fun duplicateStartAndWakeAreIdempotentAndLegacyMarksRemainUntouched() = runTest {
         val db =
             Room.inMemoryDatabaseBuilder(

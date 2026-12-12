@@ -317,7 +317,11 @@ class FamilySync(private val app: BabyLogApp) {
         AppSurfaceSync.refresh(app)
     }
 
-    suspend fun startRealtime() {
+    private val listenerMutex = Mutex()
+
+    suspend fun startRealtime() = listenerMutex.withLock { installListeners() }
+
+    private suspend fun installListeners() {
         if (!available) return
         val owner = dao.membership() ?: return
         listeners.forEach { it.remove() }
@@ -446,10 +450,23 @@ class FamilySync(private val app: BabyLogApp) {
             }
     }
 
-    fun schedule() {
+    fun onForeground() {
+        app.appScope.launch {
+            // A terminal Firestore listener error stops callbacks until reattached.
+            startRealtime()
+            sync()
+        }
+    }
+
+    suspend fun syncFromQuickAction() {
+        val upload = schedule()
+        awaitQuickActionSync(upload) { AppSurfaceSync.refresh(app) }
+    }
+
+    fun schedule(): Job {
         // Keep a durable retry if Android stops the widget process.
         SyncWorker.enqueue(app)
-        app.appScope.launch { sync() }
+        return app.appScope.launch { sync() }
     }
 
     private fun jsonMap(value: JSONObject): Map<String, Any?> =
@@ -476,9 +493,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         fun enqueue(context: Context) {
             val constraints =
                 Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-            // Ordinary queued work also runs on pre-Android 12 without a foreground service.
+            // Older versions require a foreground service for expedited work.
             val request =
                 OneTimeWorkRequestBuilder<SyncWorker>()
+                    .apply {
+                        if (android.os.Build.VERSION.SDK_INT >= 31)
+                            setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    }
                     .setConstraints(constraints)
                     .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
                     .build()
@@ -518,6 +539,15 @@ class BabyLogMessagingService : com.google.firebase.messaging.FirebaseMessagingS
     }
 }
 
+// Keep the receiver alive briefly while the app-scope upload runs. A slow network
+// must not cancel the upload or consume the entire broadcast deadline.
+internal suspend fun awaitQuickActionSync(upload: Job, refresh: suspend () -> Unit) {
+    withTimeoutOrNull(5000L) {
+        refresh()
+        upload.join()
+    }
+}
+
 internal suspend fun runFamilySync(
     status: MutableStateFlow<FamilySyncStatus>,
     now: () -> Long = System::currentTimeMillis,
@@ -525,7 +555,8 @@ internal suspend fun runFamilySync(
 ): Boolean {
     status.value = status.value.copy(running = true, error = null)
     return try {
-        work()
+        // A stalled Firebase task must release the sync mutex for subsequent edits.
+        withTimeoutOrNull(45_000L) { work() } ?: error("Family sync timed out")
         status.value = FamilySyncStatus(lastSyncedAt = now())
         true
     } catch (cancelled: CancellationException) {

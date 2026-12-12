@@ -21,7 +21,7 @@ import {
   validatePayload,
 } from "./contracts";
 
-import {sleepWriteState} from "./sleepState";
+import {mergeWakeTaps, sleepWriteState} from "./sleepState";
 import {applyNightWakeups} from "./nightWakeups";
 
 initializeApp();
@@ -269,8 +269,10 @@ async function processOne(
       ["PROFILE_UPSERT", "SLEEP_START_V1", "SLEEP_SAVE_V1"].includes(input.command) ||
       REMINDER_COMMANDS.has(input.command) ||
       COMPLETION_COMMANDS.has(input.command);
+    const mergedWake = input.command === "SLEEP_SAVE_V1" ?
+      mergeWakeTaps(current, input.payload) : undefined;
     const shouldApply =
-      !current || !checksUpdatedAt || incomingUpdatedAt >= Number(current.updatedAt ?? 0);
+      mergedWake !== undefined || !current || !checksUpdatedAt || incomingUpdatedAt >= Number(current.updatedAt ?? 0);
     const revision = shouldApply ? currentRevision + 1 : currentRevision;
 
     let nightWakeups: NightWakeupsResult | undefined;
@@ -294,7 +296,7 @@ async function processOne(
           family,
           target,
           input.command,
-          input.payload,
+          mergedWake ?? input.payload,
           input.occurredAt,
           revision,
           uid,

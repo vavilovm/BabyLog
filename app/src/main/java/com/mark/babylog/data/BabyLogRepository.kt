@@ -40,7 +40,7 @@ class BabyLogRepository(
             if (expectedRemoteId != null && active.remoteId != expectedRemoteId)
                 return@withTransaction
             require(time > active.startedAt) { "Пробуждение должно быть позже начала сна" }
-            updateEvent(active.copy(endedAt = time))
+            updateEvent(active.copy(endedAt = time), wakeTap = true)
         }
 
     suspend fun recordSleep(start: Long, end: Long) {
@@ -173,7 +173,9 @@ class BabyLogRepository(
     suspend fun stop(time: Long = System.currentTimeMillis()) =
         db.withTransaction { dao.stopActive(time)?.let { enqueue("STOP", it, time) } }
 
-    suspend fun updateEvent(event: BabyEvent) =
+    suspend fun updateEvent(event: BabyEvent) = updateEvent(event, wakeTap = false)
+
+    private suspend fun updateEvent(event: BabyEvent, wakeTap: Boolean) =
         db.withTransaction {
             val sources = sleepSources(event)
             sources.forEach { source ->
@@ -183,7 +185,8 @@ class BabyLogRepository(
                         endedAt = event.endedAt,
                         detail = event.detail,
                         sleepRecordVersion = event.sleepRecordVersion,
-                    )
+                    ),
+                    wakeTap,
                 )
             }
         }
@@ -200,7 +203,7 @@ class BabyLogRepository(
         return dao.byRemoteIds(ids)
     }
 
-    private suspend fun updateSingleEvent(event: BabyEvent) =
+    private suspend fun updateSingleEvent(event: BabyEvent, wakeTap: Boolean) =
         db.withTransaction {
             val owner = dao.membership()
             val changed =
@@ -224,6 +227,7 @@ class BabyLogRepository(
                 if (changed.sleepRecordVersion == 1) "SLEEP_SAVE_V1" else "UPDATE",
                 changed,
                 changed.updatedAt,
+                wakeTap,
             )
         }
 
@@ -294,7 +298,12 @@ class BabyLogRepository(
         }
     }
 
-    private suspend fun enqueue(command: String, event: BabyEvent, time: Long) {
+    private suspend fun enqueue(
+        command: String,
+        event: BabyEvent,
+        time: Long,
+        wakeTap: Boolean = false,
+    ) {
         diagnostic(
             "event_local command=$command id=${event.remoteId} updated=${event.updatedAt} end=${event.endedAt} deleted=${event.deletedAt}"
         )
@@ -302,7 +311,7 @@ class BabyLogRepository(
         dao.put(
             SyncOperation(
                 command = command,
-                payload = eventJson(event).toString(),
+                payload = eventJson(event).apply { if (wakeTap) put("wakeTap", true) }.toString(),
                 occurredAt = time,
             )
         )

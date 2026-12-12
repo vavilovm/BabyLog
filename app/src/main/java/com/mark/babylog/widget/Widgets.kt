@@ -17,7 +17,6 @@ import androidx.glance.text.*
 import com.mark.babylog.BabyLogApp
 import com.mark.babylog.MainActivity
 import com.mark.babylog.data.*
-import com.mark.babylog.sync.AppSurfaceSync
 
 data class WidgetButton(val label: String, val command: String, val imageRes: Int? = null)
 
@@ -104,8 +103,7 @@ class FeedAction : ActionCallback {
         val app = context.applicationContext as BabyLogApp
         if (parameters[kindKey] == "WAKE") app.repository.finishSleep()
         else app.repository.beginSleep()
-        app.familySync.schedule()
-        AppSurfaceSync.refresh(context)
+        app.familySync.syncFromQuickAction()
     }
 }
 
@@ -118,8 +116,7 @@ class SleepAction : ActionCallback {
         val app = context.applicationContext as BabyLogApp
         if (parameters[kindKey] == "WAKE") app.repository.finishSleep()
         else app.repository.beginSleep()
-        app.familySync.schedule()
-        AppSurfaceSync.refresh(context)
+        app.familySync.syncFromQuickAction()
     }
 }
 

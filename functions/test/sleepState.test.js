@@ -16,3 +16,23 @@ test("closing the owner releases the timer, closing another record cannot releas
 test("deleting the owning record releases its timer", () => {
   assert.deepEqual(sleepWriteState("a", "a", null, 3000), {conflict: false, pointer: null});
 });
+
+const {mergeWakeTaps} = require("../lib/sleepState.js");
+const early = {wakeTap: true, startedAt: 100, endedAt: 200, updatedAt: 201};
+const late = {wakeTap: true, startedAt: 100, endedAt: 300, updatedAt: 301};
+
+test("two offline stops on one sleep converge in either upload order", () => {
+  for (const [a, b] of [[early, late], [late, early]]) {
+    const merged = mergeWakeTaps(a, b);
+    assert.deepEqual(merged, {...early, updatedAt: 301});
+    assert.deepEqual(mergeWakeTaps(merged, late), merged);
+  }
+});
+
+test("manual corrections, deletes and other sleep windows are not competing taps", () => {
+  for (const other of [undefined, {...late, wakeTap: undefined}, {...late, deletedAt: 400},
+    {...late, startedAt: 120}, {...late, endedAt: null}]) {
+    assert.equal(mergeWakeTaps(other, early), undefined);
+    if (other) assert.equal(mergeWakeTaps(early, other), undefined);
+  }
+});

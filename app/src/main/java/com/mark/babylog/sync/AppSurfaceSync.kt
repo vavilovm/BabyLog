@@ -410,8 +410,7 @@ class TimerActionReceiver : BroadcastReceiver() {
                             expectedRemoteId = intent.getStringExtra("sleepId")
                         )
                 }
-                app.familySync.schedule()
-                AppSurfaceSync.refresh(context)
+                app.familySync.syncFromQuickAction()
             } finally {
                 pending.finish()
             }

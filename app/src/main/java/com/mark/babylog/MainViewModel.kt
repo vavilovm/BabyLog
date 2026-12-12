@@ -108,7 +108,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DailyStatisticsState())
 
     init {
-        viewModelScope.launch { sync() }
+        viewModelScope.launch { AppSurfaceSync.refresh(babyApp) }
     }
 
     val membership =
@@ -184,8 +184,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
 
     private suspend fun sync() {
-        AppSurfaceSync.refresh(getApplication())
         babyApp.familySync.schedule()
+        AppSurfaceSync.refresh(getApplication())
     }
 
     private suspend fun csv(): File {

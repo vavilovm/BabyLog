@@ -72,14 +72,14 @@ sleep problems. It does not use an LLM or send sleep records to an AI service.
   defaults, not age-specific wake-window recommendations. No history means no
   precise estimate.
 - Every new start, wake, edit, deletion, profile change, or sync emission recomputes
-  the result. An estimate that passes remains anchored to the recorded wake.
+  the result. All durations are measured from the recorded start or wake.
 - Project through the end of tomorrow using personal sleep durations and awake intervals,
   with uncertainty increasing as the square root of the number of projected
   sleeps. These are tentative projections rather than separately calibrated
   whole-day prediction intervals. During an active sleep, continue from its expected
   wake, without using synthetic sleeps as training samples or changing the current
   sleep estimate. Keep later projections when the first estimate has passed;
-  the card explicitly reports an expired window instead of moving its anchor.
+  the card reports when the last supported window expires.
   For projections only, sparse time-of-day contexts borrow available recorded
   durations and awake intervals. Stop when no usable history exists, at the end
   of tomorrow, or after 32 projected sleeps. Projected sleeps never contribute
@@ -116,13 +116,29 @@ its time; it does not draw the range or its bounds. Tomorrow is included when a
 forecast or expected-wake marker is on that day. Central wake labels are rounded
 to five minutes.
 
-Within the selected sleep context, keep the estimate anchored when the clock advances; if it passes,
-explain that sleep has exceeded the rough estimate. Night estimates refer to the
+Night estimates refer to the
 next recorded wake, not the total of multiple sleeps interrupted by night wakings.
 All elapsed durations use timestamps, including across daylight-saving changes.
 The graph draws the remaining projected sleep from now to the estimated wake
 using the forecast style and appends tomorrow when a projection overlaps that day.
 No future sleep is counted in recorded totals.
+
+## Updating a forecast as time passes
+
+The initial forecast stays in place until its central estimate passes.
+At 15-minute checkpoints from the recorded start of a daytime nap (at least
+45 minutes in), reconsider the wake time using only similar naps that lasted
+longer than the checkpoint. For a calibrated daytime or evening next-sleep
+forecast, use past awake periods that exceeded the checkpoint and began
+within three hours of the recorded wake on the rhythm clock.
+
+Both updates require at least five qualifying observations. The new estimate
+is the weighted median of their total durations. The window uses the weighted
+20th and 80th percentiles with ten minutes of padding on either side of the
+median when needed. Its lower edge cannot precede the checkpoint. The updated
+range is descriptive, so it carries no coverage score from the original model.
+When fewer examples remain, keep the last supported checkpoint and allow
+the window to expire. Overnight estimates retain their separate bedtime rules.
 
 ## Clock changes and travel
 

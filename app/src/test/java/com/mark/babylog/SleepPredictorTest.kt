@@ -115,6 +115,69 @@ class SleepPredictorTest {
     }
 
     @Test
+    fun napOutlastingTheUsualWakeUsesLongerSleepsAndEventuallyExpires() {
+        val start = base + 20 * 86_400_000L
+        val past = (1..18).map { session(start - it * 86_400_000L, if (it % 3 == 0) 90 else 35) }
+        val events = past + session(start).copy(endedAt = null)
+        fun at(minutes: Int) = SleepPredictor.calculate(events, start + minutes * minute, zone)
+        val initial = at(0).current!!
+        assertEquals(start + 35 * minute, initial.expectedWake)
+        assertEquals(initial, at(44).current)
+        val updated = at(45)
+        val wake = updated.current!!
+        assertTrue(wake.adjustedForElapsed)
+        assertEquals(6, wake.samples)
+        assertEquals(start + 90 * minute, wake.expectedWake)
+        assertEquals(wake.expectedWake, updated.forecast.first().end)
+        assertEquals(wake, at(59).current)
+        assertEquals(wake.expectedWake, at(180).current!!.expectedWake)
+        assertTrue(at(180).current!!.latestWake < start + 180 * minute)
+    }
+
+    @Test
+    fun tooFewLongerNapsKeepTheOriginalWindowEvenWithFutureRecords() {
+        val start = base + 20 * 86_400_000L
+        val past = (1..16).map { session(start - it * 86_400_000L, if (it % 4 == 0) 100 else 45) }
+        val events = past + session(start).copy(endedAt = null)
+        val initial = SleepPredictor.calculate(events, start, zone).current!!
+        val later =
+            SleepPredictor.calculate(
+                events + session(start + 86_400_000L, 100),
+                start + 60 * minute,
+                zone,
+            )
+        assertFalse(initial.adjustedForElapsed)
+        assertEquals(initial, later.current)
+    }
+
+    @Test
+    fun longerAwakePeriodsUpdateTheCardAndGraphOnlyAfterTheOriginalEstimate() {
+        val day = 86_400_000L
+        val wake = base + 21 * day + 60 * minute
+        val history =
+            (1..21).flatMap {
+                val previousWake = wake - it * day
+                val gap = if (it % 3 == 0) 135 else 90
+                listOf(session(previousWake - 60 * minute), session(previousWake + gap * minute))
+            }
+        val events = history + session(wake - 60 * minute)
+        fun at(minutes: Int) = SleepPredictor.calculate(events, wake + minutes * minute, zone)
+        val initial = at(0).next!!
+        assertEquals(wake + 90 * minute, initial.expected)
+        assertEquals(initial.expected, at(89).next!!.expected)
+        val updated = at(105)
+        val estimate = updated.next!!
+        assertTrue(estimate.adjustedForElapsed)
+        assertTrue(estimate.preliminary)
+        assertNull(estimate.coverage)
+        assertEquals(7, estimate.samples)
+        assertEquals(wake + 135 * minute, estimate.expected)
+        assertEquals(estimate.expected, updated.forecast.first().start)
+        assertEquals(estimate.expected, at(240).next!!.expected)
+        assertTrue(at(240).next!!.latest < wake + 240 * minute)
+    }
+
+    @Test
     fun oldPredictionDoesNotMoveForwardWithClock() {
         val events = history(3)
         val wake = events.last().endedAt!!

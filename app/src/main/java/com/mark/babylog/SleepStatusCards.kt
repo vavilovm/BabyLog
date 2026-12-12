@@ -191,6 +191,7 @@ internal fun NextSleepCard(
     val expected = if (sleeping) current?.expectedWake else estimate?.expected
     val earliest = if (sleeping) current?.earliestWake else estimate?.earliest
     val latest = if (sleeping) current?.latestWake else estimate?.latest
+    val adjusted = if (sleeping) current?.adjustedForElapsed else estimate?.adjustedForElapsed
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(
@@ -215,6 +216,13 @@ internal fun NextSleepCard(
             }
             if (expected != null && earliest != null && latest != null && now <= latest) {
                 PredictionRange(earliest, expected, latest, now, zone)
+                if (adjusted == true)
+                    Text(
+                        if (sleeping) "Прогноз обновлён с учётом длительности сна."
+                        else "Прогноз обновлён с учётом времени бодрствования.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 if (expected < now)
                     Text(
                         "Ожидаемое время уже прошло; окно ещё открыто.",
@@ -300,7 +308,9 @@ internal fun predictionExplanation(
     current: CurrentSleepEstimate?,
     sleeping: Boolean,
 ): String =
-    if (sleeping)
+    if (sleeping && current?.adjustedForElapsed == true)
+        "Учтены похожие сны, которые длились дольше первого прогноза (${current.samples})."
+    else if (sleeping)
         "По ${current?.samples ?: 0} похожим ${if (current?.night == true) "ночным" else "дневным"} снам: время начала и длительность. Это ориентир."
     else
         when (estimate?.model) {

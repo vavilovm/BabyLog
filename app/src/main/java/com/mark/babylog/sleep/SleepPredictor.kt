@@ -16,6 +16,7 @@ data class SleepEstimate(
     val medianErrorMinutes: Double?,
     val coverage: Double?,
     val preliminary: Boolean,
+    val adjustedForElapsed: Boolean = false,
 )
 
 data class ForecastSleep(val start: Long, val end: Long, val uncertaintyMinutes: Int)
@@ -27,6 +28,7 @@ data class CurrentSleepEstimate(
     val latestWake: Long,
     val samples: Int,
     val night: Boolean,
+    val adjustedForElapsed: Boolean = false,
 )
 
 data class SleepPrediction(
@@ -127,16 +129,53 @@ object SleepPredictor {
             if (it < 6) 2 else if (it >= 16) 1 else 0
         }
 
-    private fun weightedMedian(values: List<Pair<Double, Double>>): Double {
+    private fun weightedMedian(values: List<Pair<Double, Double>>) = weightedQuantile(values, 0.5)
+
+    private fun weightedQuantile(values: List<Pair<Double, Double>>, fraction: Double): Double {
         val sorted = values.sortedBy { it.first }
-        val half = sorted.sumOf { it.second } / 2
-        var weight = 0.0
-        return sorted
-            .firstOrNull {
-                weight += it.second
-                weight >= half
-            }
-            ?.first ?: sorted.last().first
+        val threshold = sorted.sumOf { it.second } * fraction
+        var accumulated = 0.0
+        for ((minutes, weight) in sorted) {
+            accumulated += weight
+            if (accumulated >= threshold) return minutes
+        }
+        return sorted.last().first
+    }
+
+    private data class RemainingWindow(
+        val earliest: Long,
+        val expected: Long,
+        val latest: Long,
+        val samples: Int,
+    )
+
+    // Once the original estimate passes, being still awake/asleep is new evidence.
+    // Reconstruct from the start on each call so reopening the app gives the same
+    // answer. Freeze at the last supported checkpoint instead of chasing the clock.
+    private fun remainingWindow(
+        start: Long,
+        now: Long,
+        minimumMinutes: Double,
+        observations: List<Pair<Double, Double>>,
+    ): RemainingWindow? {
+        val step = 15L * MINUTE
+        val minimumSamples = 5
+        val checkpoint = (now - start) / step * step
+        if (checkpoint < minimumMinutes * MINUTE || observations.size < minimumSamples) return null
+        val supportedDuration = observations.map { it.first }.sortedDescending()[minimumSamples - 1]
+        val lastSupported = ((supportedDuration * MINUTE).roundToLong() - 1) / step * step
+        val cutoff = minOf(checkpoint, lastSupported)
+        if (cutoff < minimumMinutes * MINUTE) return null
+        val longer = observations.filter { it.first * MINUTE > cutoff }
+        if (longer.size < minimumSamples) return null
+        fun time(q: Double) = start + (weightedQuantile(longer, q) * MINUTE).roundToLong()
+        val expected = time(0.5)
+        return RemainingWindow(
+            maxOf(start + cutoff, minOf(time(0.2), expected - 10 * MINUTE)),
+            expected,
+            maxOf(time(0.8), expected + 10 * MINUTE),
+            longer.size,
+        )
     }
 
     private fun weight(sample: Sample, at: Long) =
@@ -294,18 +333,21 @@ object SleepPredictor {
             if (night && !firstOvernight)
                 candidates.filter { (it.first >= 180) == (baseline >= 180) }
             else candidates
-        fun quantile(fraction: Double): Double {
-            var accumulated = 0.0
-            val threshold = durations.sumOf { it.second } * fraction
-            return durations
-                .sortedBy { it.first }
-                .first {
-                    accumulated += it.second
-                    accumulated >= threshold
-                }
-                .first
-        }
         val expected = weightedMedian(durations)
+        if (!night && now - active.startedAt >= 45 * MINUTE) {
+            remainingWindow(active.startedAt, now, max(45.0, expected), durations)?.let {
+                return CurrentSleepEstimate(
+                    active.startedAt,
+                    it.earliest,
+                    it.expected,
+                    it.latest,
+                    it.samples,
+                    night,
+                    adjustedForElapsed = true,
+                )
+            }
+        }
+        fun quantile(fraction: Double) = weightedQuantile(durations, fraction)
         // Typical personal spread, not a calibrated confidence interval.
         val margin = if (night) 30.0 else 10.0
         return CurrentSleepEstimate(
@@ -462,7 +504,7 @@ object SleepPredictor {
                         .coerceAtLeast(10.0)
                 if (errors[selected][index] <= q) 1.0 else 0.0
             }
-        val result =
+        val initial =
             SleepEstimate(
                 wake + (max(5.0, estimate - radius) * MINUTE).toLong(),
                 expected,
@@ -477,19 +519,43 @@ object SleepPredictor {
                 coverageResults.takeIf { it.isNotEmpty() }?.average(),
                 !calibrated,
             )
-        // Keep the scenario anchored to the real wake, even after its first estimate passes.
-        // Later projected sleeps remain useful on the graph; the card reports an expired window.
+        val adjusted =
+            if (calibrated && now >= expected && phase(wake, rhythmZone) != 2) {
+                // Require comparable local wake times, even when the daytime pool is broad.
+                val comparable =
+                    pool.mapNotNull { sample ->
+                        val cosine = sample.features[1] * x[1] + sample.features[2] * x[2]
+                        if (cosine < cos(PI / 4)) null
+                        else sample.minutes to weight(sample, wake) * exp(12.0 * (cosine - 1))
+                    }
+                remainingWindow(wake, now, estimate, comparable)
+            } else null
+        val result =
+            adjusted?.let {
+                SleepEstimate(
+                    it.earliest,
+                    it.expected,
+                    it.latest,
+                    it.samples,
+                    "С учётом времени бодрствования",
+                    null,
+                    null,
+                    preliminary = true,
+                    adjustedForElapsed = true,
+                )
+            } ?: initial
         val forecast =
             if (completed.isNotEmpty())
                 projectSleeps(
-                    expected,
+                    result.expected,
                     horizon,
                     completed,
                     samples,
                     completed,
                     rhythmZone,
                     now,
-                    radius,
+                    if (adjusted == null) radius
+                    else (result.latest - result.earliest).toDouble() / (2 * MINUTE),
                 )
             else emptyList()
         return SleepPrediction(result, forecast, conflicts)

@@ -81,17 +81,24 @@ internal fun SleepChart(
     initialViewport: SleepChartViewport = SleepChartViewport(),
     onEdit: (BabyEvent) -> Unit = {},
     dismissSignal: Int = 0,
+    singleDay: SleepDayAxis? = null,
 ) {
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val compact = singleDay != null
     val colour = MaterialTheme.colorScheme.primary
     val viewport = initialViewport
-    var selection by remember(days, zone, today) { mutableStateOf<Pair<LocalDate, String>?>(null) }
+    var selection by
+        remember(days, zone, today, singleDay?.day) {
+            mutableStateOf<Pair<LocalDate, String>?>(null)
+        }
     LaunchedEffect(dismissSignal) { selection = null }
     val selectedEvent = events.firstOrNull { it.remoteId == selection?.second }
     val selectedForecast = forecast.firstOrNull { "forecast:${it.start}" == selection?.second }
     val highlight = MaterialTheme.colorScheme.tertiary
     var inspection by
-        remember(days, zone, initialViewport) { mutableStateOf<Pair<LocalDate, Float>?>(null) }
+        remember(days, zone, initialViewport, singleDay?.day) {
+            mutableStateOf<Pair<LocalDate, Float>?>(null)
+        }
     var selectedDay by remember(zone, today) { mutableStateOf(today) }
     var statisticsDay by remember(zone, today) { mutableStateOf<LocalDate?>(null) }
     val validSessions = remember(events, now) { SleepPredictor.validSessions(events, now) }
@@ -99,7 +106,7 @@ internal fun SleepChart(
     val barTextStyle = MaterialTheme.typography.labelSmall
     Column(modifier.testTag("sleep-chart"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val inspected = inspection
-        val inspectedAxis = inspected?.let { SleepDayAxis(it.first, zone) }
+        val inspectedAxis = inspected?.let { singleDay ?: SleepDayAxis(it.first, zone) }
         val inspectedTime =
             inspected?.let {
                 inspectedAxis!!.start +
@@ -112,8 +119,14 @@ internal fun SleepChart(
                     it.sleepRecordVersion == 1 && it.startedAt <= time && (it.endedAt ?: now) > time
                 }
             }
-        Box(Modifier.fillMaxWidth().heightIn(min = 36.dp)) {
-            if (inspected == null) {
+        val inspectedForecast =
+            inspectedTime?.let { time ->
+                forecast.firstOrNull { time >= it.start && time < it.end }
+            }
+        Box(Modifier.fillMaxWidth().heightIn(min = if (compact) 20.dp else 36.dp)) {
+            if (inspected == null && singleDay != null)
+                SleepChartTimeAxis(singleDay, viewport, zone, true)
+            else if (inspected == null) {
                 Text(
                     "${selectedDay.format(DateTimeFormatter.ofPattern("dd.MM"))} · Дневной сон: ${duration(daytimeSleepTotal(validSessions, selectedDay, now, zone))}",
                     Modifier.testTag("sleep-chart-day-total"),
@@ -125,22 +138,29 @@ internal fun SleepChart(
                     "${Instant.ofEpochMilli(inspectedTime).atZone(zone).format(DateTimeFormatter.ofPattern("dd.MM"))} · ${graphClock(inspectedTime, zone, inspectedAxis.changesOffset)}" +
                         (inspectedSleep?.let {
                             " · сон ${graphClock(it.startedAt, zone, inspectedAxis.changesOffset)} — ${it.endedAt?.let { end -> graphClock(end, zone, inspectedAxis.changesOffset) } ?: "сейчас"}"
-                        } ?: "")
+                        }
+                            ?: inspectedForecast?.let {
+                                " · прогноз ${clock(it.start,zone)} — ${clock(it.end,zone)}"
+                            }
+                            ?: "")
                 else "",
                 modifier = Modifier.testTag("sleep-chart-time").fillMaxWidth(),
+                maxLines = if (compact) 1 else Int.MAX_VALUE,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        val chartDays = sleepChartDays(forecast, now, zone, days, current)
+        val chartDays =
+            singleDay?.let { listOf(it.day) } ?: sleepChartDays(forecast, now, zone, days, current)
         chartDays.forEachIndexed { index, day ->
-            val axis = SleepDayAxis(day, zone)
+            val axis = singleDay ?: SleepDayAxis(day, zone)
             val start = axis.start
             val end = axis.end
             fun fraction(t: Long): Float = viewport.fraction(axis.fraction(t))
             fun visible(a: Long, b: Long): Boolean =
                 axis.fraction(b) > viewport.start && axis.fraction(a) < viewport.end
-            if (axis.changesOffset) {
+            if (!compact && axis.changesOffset) {
                 val from = Instant.ofEpochMilli(start).atZone(zone).offset
                 val to = Instant.ofEpochMilli(end - 1).atZone(zone).offset
                 Text(
@@ -149,40 +169,42 @@ internal fun SleepChart(
                 )
             }
             if (
-                index == 0 ||
-                    axis.changesOffset ||
-                    SleepDayAxis(chartDays[index - 1], zone).changesOffset
+                !compact &&
+                    (index == 0 ||
+                        axis.changesOffset ||
+                        SleepDayAxis(chartDays[index - 1], zone).changesOffset)
             )
                 SleepChartTimeAxis(axis, viewport, zone)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    day.format(DateTimeFormatter.ofPattern("EE dd", java.util.Locale("ru"))),
-                    Modifier.width(54.dp)
-                        .heightIn(min = 38.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(
-                            if (selectedDay == day) highlight.copy(alpha = 0.15f)
-                            else Color.Transparent
-                        )
-                        .semantics {
-                            selected = selectedDay == day
-                            contentDescription = "Итоги сна за ${day.format(dateFormat)}"
-                        }
-                        .clickable {
-                            selectedDay = day
-                            statisticsDay = day
-                        }
-                        .wrapContentHeight(),
-                    maxLines = 1,
-                    color =
-                        if (day.dayOfWeek.value >= 6) MaterialTheme.colorScheme.tertiary
-                        else MaterialTheme.colorScheme.onSurface,
-                    fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
-                    style = MaterialTheme.typography.labelSmall,
-                )
+                if (!compact)
+                    Text(
+                        day.format(DateTimeFormatter.ofPattern("EE dd", java.util.Locale("ru"))),
+                        Modifier.width(54.dp)
+                            .heightIn(min = 38.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (selectedDay == day) highlight.copy(alpha = 0.15f)
+                                else Color.Transparent
+                            )
+                            .semantics {
+                                selected = selectedDay == day
+                                contentDescription = "Итоги сна за ${day.format(dateFormat)}"
+                            }
+                            .clickable {
+                                selectedDay = day
+                                statisticsDay = day
+                            }
+                            .wrapContentHeight(),
+                        maxLines = 1,
+                        color =
+                            if (day.dayOfWeek.value >= 6) MaterialTheme.colorScheme.tertiary
+                            else MaterialTheme.colorScheme.onSurface,
+                        fontWeight = if (day == today) FontWeight.Bold else FontWeight.Normal,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
                 BoxWithConstraints(
                     Modifier.weight(1f)
-                        .height(38.dp)
+                        .height(if (compact) 44.dp else 38.dp)
                         .testTag("sleep-chart-row-$day")
                         .pointerInput(day, viewport) {
                             awaitPointerEventScope {
@@ -220,7 +242,8 @@ internal fun SleepChart(
                         }
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (day == today) MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
+                            if (compact || day == today)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.07f)
                             else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.035f)
                         )
                 ) {
@@ -393,7 +416,7 @@ internal fun SleepChart(
                                     }
                             )
                         }
-                    if (day == today && visible(now, now + 1))
+                    if (now in start until end && visible(now, now + 1))
                         Box(
                             Modifier.offset(x = width * fraction(now))
                                 .width(2.dp)
@@ -491,6 +514,7 @@ internal fun SleepChart(
             }
             current
                 ?.expectedWake
+                ?.takeUnless { compact }
                 ?.takeIf { it >= start && it < end && visible(it, it + 1) }
                 ?.let { time ->
                     Text(
@@ -614,14 +638,23 @@ internal fun SleepDetailCard(
 }
 
 @Composable
-private fun SleepChartTimeAxis(axis: SleepDayAxis, viewport: SleepChartViewport, zone: ZoneId) {
+private fun SleepChartTimeAxis(
+    axis: SleepDayAxis,
+    viewport: SleepChartViewport,
+    zone: ZoneId,
+    compact: Boolean = false,
+) {
     val ticks = sleepChartTicks(axis, viewport)
     Layout(
-        modifier = Modifier.fillMaxWidth().padding(start = 54.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = if (compact) 0.dp else 54.dp),
         content = {
             ticks.forEach { time ->
                 Text(
-                    if (time == axis.end) "24:00" else clock(time, zone),
+                    if (compact)
+                        Instant.ofEpochMilli(time)
+                            .atZone(zone)
+                            .format(DateTimeFormatter.ofPattern("HH:mm"))
+                    else if (time == axis.end) "24:00" else clock(time, zone),
                     style = MaterialTheme.typography.labelSmall,
                 )
             }
@@ -629,15 +662,24 @@ private fun SleepChartTimeAxis(axis: SleepDayAxis, viewport: SleepChartViewport,
     ) { measurables, constraints ->
         val labels = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
         layout(constraints.maxWidth, labels.maxOfOrNull { it.height } ?: 0) {
+            var previousRight = -1
             labels.forEachIndexed { index, label ->
                 val center = viewport.fraction(axis.fraction(ticks[index])) * constraints.maxWidth
-                label.placeRelative(
+                val left =
                     (center.toInt() - label.width / 2).coerceIn(
                         0,
                         (constraints.maxWidth - label.width).coerceAtLeast(0),
-                    ),
-                    0,
-                )
+                    )
+                if (
+                    !compact ||
+                        left > previousRight &&
+                            (index == labels.lastIndex ||
+                                left + label.width + 4.dp.roundToPx() <
+                                    constraints.maxWidth - labels.last().width)
+                ) {
+                    label.placeRelative(left, 0)
+                    previousRight = left + label.width + 4.dp.roundToPx()
+                }
             }
         }
     }

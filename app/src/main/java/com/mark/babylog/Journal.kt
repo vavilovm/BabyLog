@@ -1,7 +1,6 @@
 package com.mark.babylog
 
 import android.content.Context
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
@@ -45,7 +44,17 @@ internal fun JournalNav(tab: Int, select: (Int) -> Unit) {
 }
 
 @Composable
-internal fun DayOverview(sessions: List<BabyEvent>, now: Long, zone: ZoneId, add: () -> Unit) {
+internal fun DayOverview(
+    sessions: List<BabyEvent>,
+    now: Long,
+    zone: ZoneId,
+    forecast: List<ForecastSleep>,
+    current: CurrentSleepEstimate?,
+    chartModifier: Modifier = Modifier,
+    dismissSignal: Int = 0,
+    onEdit: (BabyEvent) -> Unit = {},
+    add: () -> Unit,
+) {
     val day = currentSleepDate(sessions, now, zone)
     val stats = sleepDayStatistics(sessions, day, now, zone)
     val start = sleepDayStart(sessions, day, now, zone)
@@ -55,8 +64,12 @@ internal fun DayOverview(sessions: List<BabyEvent>, now: Long, zone: ZoneId, add
                 it.endedAt <= start &&
                 it.endedAt >= day.atTime(4, 0).atZone(zone).toInstant().toEpochMilli()
         }
-    val end = day.plusDays(1).atTime(6, 0).atZone(zone).toInstant().toEpochMilli()
-    val axisStart = day.atTime(6, 0).atZone(zone).toInstant().toEpochMilli()
+    val axis = overviewAxis(day, zone, now, current?.expectedWake)
+    var showDay by remember(day) { mutableStateOf(false) }
+    if (showDay)
+        SleepDayStatisticsDialog(stats, Instant.ofEpochMilli(now).atZone(zone).toLocalDate()) {
+            showDay = false
+        }
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -64,7 +77,7 @@ internal fun DayOverview(sessions: List<BabyEvent>, now: Long, zone: ZoneId, add
                 day.format(
                     DateTimeFormatter.ofPattern("d MMMM · EEE", Locale.forLanguageTag("ru"))
                 ),
-                Modifier.weight(1f),
+                Modifier.weight(1f).clickable { showDay = true },
                 style = MaterialTheme.typography.titleMedium,
             )
             TextButton(onClick = add) { Text("+ Добавить сон") }
@@ -90,37 +103,19 @@ internal fun DayOverview(sessions: List<BabyEvent>, now: Long, zone: ZoneId, add
                     }
                 }
         }
-        Canvas(
-            Modifier.fillMaxWidth().padding(top = 10.dp).height(18.dp).semantics {
-                contentDescription = "Сон за сутки с 06:00, всего ${duration(stats.totalMs)}"
-            }
-        ) {
-            fun x(time: Long) =
-                ((time - axisStart).toDouble() / (end - axisStart)).coerceIn(0.0, 1.0).toFloat() *
-                    size.width
-            drawRoundRect(colors.surfaceVariant, cornerRadius = CornerRadius(6f))
-            sessions.forEach { e ->
-                val l = x(e.startedAt)
-                val r = x(e.endedAt ?: now)
-                if (r > l)
-                    drawRoundRect(
-                        colors.primary,
-                        Offset(l, 0f),
-                        Size(r - l, size.height),
-                        CornerRadius(5f),
-                    )
-            }
-            drawLine(colors.secondary, Offset(x(now), 0f), Offset(x(now), size.height), 2.dp.toPx())
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf("06", "12", "18", "00", "06").forEach {
-                Text(
-                    it,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
-        }
+        SleepChart(
+            sessions,
+            forecast,
+            now,
+            zone,
+            1,
+            {},
+            current,
+            chartModifier.padding(top = 6.dp),
+            onEdit = onEdit,
+            dismissSignal = dismissSignal,
+            singleDay = axis,
+        )
     }
 }
 

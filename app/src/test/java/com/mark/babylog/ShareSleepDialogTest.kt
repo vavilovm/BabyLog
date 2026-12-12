@@ -62,4 +62,26 @@ class ShareSleepDialogTest {
         val csv = sleepCsv(listOf(event), zone)
         assertTrue(csv.contains("2026-12-12T01:00:00+01:00;;"))
     }
+
+    @Test
+    fun allHistoryIncludesPreviousYearsWithoutIdentifyingFields() {
+        val now = Instant.parse("2026-12-12T12:00:00Z")
+        val start = Instant.parse("2025-08-01T10:00:00Z").toEpochMilli()
+        val old =
+            BabyEvent(
+                type = EventType.SLEEP,
+                detail = "sensitive",
+                authorName = "parent",
+                sleepRecordVersion = 1,
+                startedAt = start,
+                endedAt = start + 3_600_000,
+            )
+        val events = listOf(old)
+        val text = sleepAiText(events, null, zone, null, "", now)
+        assertTrue(text.contains("01.08.2025 12:00"))
+        assertFalse(text.contains("sensitive"))
+        assertFalse(text.contains("parent"))
+        assertEquals(events, shareWindow(events, null, now))
+        assertTrue(shareWindow(events, 30, now).isEmpty())
+    }
 }

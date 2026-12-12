@@ -55,6 +55,7 @@ class StartupTest {
         compose.onNodeWithText("Готово").performClick()
         compose.onNodeWithText("Журнал").performClick()
         compose.onNodeWithText("Для ИИ / CSV").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Всё время").assertIsSelected()
         compose.onNodeWithText("14 дней").performScrollTo().performClick()
         compose.onNodeWithText("Сон за последние 14 дн.", substring = true).assertExists()
         compose.onNodeWithText("Полный CSV…").performScrollTo().performClick()

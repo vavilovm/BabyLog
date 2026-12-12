@@ -58,4 +58,16 @@ class SleepDayAxisTest {
             0f,
         )
     }
+
+    @Test
+    fun compactAxisKeepsAfterMidnightAndLateMorningWakeOnOneRow() {
+        val day = LocalDate.of(2026, 10, 24)
+        val night = day.plusDays(1).atTime(3, 30).atZone(zone).toInstant().toEpochMilli()
+        val morning = day.plusDays(1).atTime(7, 30).atZone(zone).toInstant().toEpochMilli()
+        val axis = com.mark.babylog.sleep.overviewAxis(day, zone, night, morning)
+        assertEquals(6, Instant.ofEpochMilli(axis.start).atZone(zone).hour)
+        assertTrue(axis.changesOffset)
+        assertTrue(axis.fraction(night) < axis.fraction(morning))
+        assertTrue(axis.fraction(morning) < 1f)
+    }
 }

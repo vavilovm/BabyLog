@@ -1,7 +1,6 @@
 package com.mark.babylog
 
 import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -152,12 +151,14 @@ internal fun SleepEntryDialog(
     onNote: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
-    val now = System.currentTimeMillis()
+    val tick by rememberSleepClock()
+    val now = maxOf(tick, System.currentTimeMillis())
     var start by rememberSaveable { mutableLongStateOf(event?.startedAt ?: now - 3_600_000) }
     var end by rememberSaveable {
         mutableStateOf(if (event == null || event.sleepRecordVersion == 0) now else event.endedAt)
     }
     var adjustEnd by rememberSaveable { mutableStateOf(endFirst && end != null) }
+    var pickingEnd by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var confirm by remember { mutableStateOf(false) }
     var note by rememberSaveable {
         mutableStateOf(context.journal.getString("note-" + event?.remoteId, "").orEmpty())
@@ -184,13 +185,28 @@ internal fun SleepEntryDialog(
                 if (event == null) "Добавить сон" else "Изменить сон",
                 style = MaterialTheme.typography.headlineSmall,
             )
+            SleepIntervalPreview(start, end, now, zone, others, event)
             if (!endFirst)
-                SleepEntryTimeField("Начало", start, zone, !adjustEnd, { adjustEnd = false }) {
+                SleepEntryTimeField(
+                    "Начало",
+                    start,
+                    zone,
+                    !adjustEnd,
+                    { adjustEnd = false },
+                    { pickingEnd = false },
+                ) {
                     start = it
                     adjustEnd = false
                 }
             if (end != null)
-                SleepEntryTimeField("Конец", end!!, zone, adjustEnd, { adjustEnd = true }) {
+                SleepEntryTimeField(
+                    "Конец",
+                    end!!,
+                    zone,
+                    adjustEnd,
+                    { adjustEnd = true },
+                    { pickingEnd = true },
+                ) {
                     end = it
                     adjustEnd = true
                 }
@@ -204,7 +220,14 @@ internal fun SleepEntryDialog(
                     Text("Указать пробуждение")
                 }
             if (endFirst)
-                SleepEntryTimeField("Начало", start, zone, !adjustEnd, { adjustEnd = false }) {
+                SleepEntryTimeField(
+                    "Начало",
+                    start,
+                    zone,
+                    !adjustEnd,
+                    { adjustEnd = false },
+                    { pickingEnd = false },
+                ) {
                     start = it
                     adjustEnd = false
                 }
@@ -219,11 +242,6 @@ internal fun SleepEntryDialog(
                     Text(
                         "Пересечение со сном ${wakeClock(overlap.startedAt,start,zone)} — ${overlap.endedAt?.let{wakeClock(it,start,zone)}?:"сейчас"}",
                         color = MaterialTheme.colorScheme.error,
-                    )
-                else ->
-                    Text(
-                        "Длительность · ${duration((end?:now)-start)}",
-                        style = MaterialTheme.typography.titleMedium,
                     )
             }
             val prev = others.lastOrNull { (it.endedAt ?: Long.MAX_VALUE) <= start }?.endedAt
@@ -289,6 +307,29 @@ internal fun SleepEntryDialog(
         ) {
             Content()
         }
+    pickingEnd?.let { pickingWake ->
+        IntervalTimePicker(
+            if (pickingWake) end!! else start,
+            zone,
+            if (pickingWake) "Конец сна" else "Начало сна",
+            preview = { candidate ->
+                SleepIntervalPreview(
+                    if (pickingWake) start else candidate,
+                    if (pickingWake) candidate else end,
+                    now,
+                    zone,
+                    others,
+                    event,
+                )
+            },
+            dismiss = { pickingEnd = null },
+            apply = { candidate ->
+                if (pickingWake) end = candidate else start = candidate
+                adjustEnd = pickingWake
+                pickingEnd = null
+            },
+        )
+    }
     if (confirm)
         AlertDialog(
             onDismissRequest = { confirm = false },
@@ -317,6 +358,7 @@ private fun SleepEntryTimeField(
     zone: ZoneId,
     focused: Boolean,
     focus: () -> Unit,
+    pickTime: () -> Unit,
     onChange: (Long) -> Unit,
 ) {
     val context = LocalContext.current
@@ -328,24 +370,7 @@ private fun SleepEntryTimeField(
         ) {
             FilterChip(selected = focused, onClick = focus, label = { Text(label) })
             OutlinedButton(
-                onClick = {
-                    TimePickerDialog(
-                            context,
-                            { _, hour, minute ->
-                                onChange(
-                                    resolveSleepLocalTime(
-                                        selected.toLocalDate().atTime(hour, minute),
-                                        zone,
-                                        selected.offset,
-                                    )
-                                )
-                            },
-                            selected.hour,
-                            selected.minute,
-                            true,
-                        )
-                        .show()
-                },
+                onClick = pickTime,
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(3.dp),
             ) {

@@ -135,7 +135,18 @@ class DashboardReviewScreenshotTest {
                                     )
                                 val recorded = listOf(night, early, recent) + listOfNotNull(active)
                                 HorizontalDivider()
-                                DayOverview(recorded, now, zone) {}
+                                DayOverview(
+                                    recorded,
+                                    now,
+                                    zone,
+                                    listOfNotNull(
+                                        current?.let { ForecastSleep(now, it.expectedWake, 15) },
+                                        ForecastSleep(now + 5_400_000, now + 9_000_000, 15),
+                                        ForecastSleep(now + 12_600_000, now + 15_300_000, 20),
+                                        ForecastSleep(now + 23_400_000, now + 63_000_000, 30),
+                                    ),
+                                    current,
+                                ) {}
                                 Text(
                                     "Недавние записи",
                                     style = MaterialTheme.typography.titleMedium,

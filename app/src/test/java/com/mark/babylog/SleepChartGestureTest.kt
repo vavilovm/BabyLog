@@ -44,6 +44,77 @@ class SleepChartGestureTest {
         )
 
     @Test
+    fun overviewUsesSixAmAxisWithForecastDetailsAndDragInspection() {
+        var edited: BabyEvent? = null
+        compose.setContent {
+            BabyTheme {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    DayOverview(
+                        listOf(event),
+                        start + 13 * 3_600_000,
+                        zone,
+                        listOf(
+                            com.mark.babylog.sleep.ForecastSleep(
+                                start + 14 * 3_600_000,
+                                start + 15 * 3_600_000,
+                                10,
+                            )
+                        ),
+                        null,
+                        onEdit = { edited = it },
+                    ) {}
+                }
+            }
+        }
+        val row = compose.onNodeWithTag("sleep-chart-row-2026-10-15")
+        row.performTouchInput {
+            down(Offset(width * 4f / 24f, height / 2f))
+            advanceEventTime(700)
+            moveTo(Offset(width * 8.5f / 24f, height / 2f))
+        }
+        compose
+            .onNodeWithTag("sleep-chart-time")
+            .assertTextContains("прогноз 14:00 — 15:00", substring = true)
+        compose.onNodeWithTag("sleep-chart-time-guide-2026-10-15").assertExists()
+        row.performTouchInput { up() }
+        compose.onNodeWithContentDescription("Прогноз сна 14:00 — 15:00").performClick()
+        compose.onNodeWithTag("forecast-detail-card").assertExists()
+        compose.onNodeWithContentDescription("15.10.2026: сон 09:00 — 11:00").performClick()
+        compose.onNodeWithText("Изменить сон").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(event, edited) }
+    }
+
+    @org.robolectric.annotation.Config(qualifiers = "en-rUS")
+    @Test
+    fun editorPreviewChangesWithoutWritingUntilSave() {
+        var saved: Long? = null
+        compose.setContent {
+            BabyTheme { SleepEntryDialog(event, zone, {}, { s, _ -> saved = s }, {}) }
+        }
+        compose.onNodeWithContentDescription("09:00 — 11:00").assertExists()
+        compose.onNodeWithText("+5").performClick()
+        compose.onNodeWithContentDescription("09:05 — 11:00").assertExists()
+        compose.onNodeWithText("09:05").performClick()
+        compose.onNodeWithText("Применить").assertExists()
+        compose.onAllNodesWithContentDescription("09:05 — 11:00").assertCountEquals(2)
+        compose
+            .onNodeWithContentDescription("10 hours")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithContentDescription("10:05 — 11:00").assertExists()
+        compose.onNode(hasText("Отмена") and hasAnyAncestor(isDialog())).performClick()
+        compose.onNodeWithContentDescription("09:05 — 11:00").assertExists()
+        compose.onNodeWithText("09:05").performClick()
+        compose
+            .onNodeWithContentDescription("10 hours")
+            .performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+        compose.onNodeWithText("Применить").performClick()
+        compose.onNodeWithContentDescription("10:05 — 11:00").assertExists()
+        compose.runOnIdle { assertNull(saved) }
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(event.startedAt + 3_900_000, saved) }
+    }
+
+    @Test
     fun selectingDateShowsOnlyThatDaysDaytimeSleep() {
         compose.setContent {
             BabyTheme {

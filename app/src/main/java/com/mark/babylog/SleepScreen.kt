@@ -309,7 +309,18 @@ internal fun SleepScreen(
                         }
                     item {
                         HorizontalDivider()
-                        DayOverview(sessions, now, zone) { adding = true }
+                        DayOverview(
+                            sessions,
+                            now,
+                            zone,
+                            prediction.forecast,
+                            prediction.current,
+                            Modifier.onGloballyPositioned { chartBounds = it.boundsInRoot() },
+                            dismissChart,
+                            { editing = it },
+                        ) {
+                            adding = true
+                        }
                     }
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {

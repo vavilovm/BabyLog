@@ -54,7 +54,6 @@ internal fun SleepScreen(
     val profile = vm.profile.collectAsStateWithLifecycle().value
     val profileLoaded by vm.profileLoaded.collectAsStateWithLifecycle()
     val events = vm.sleepEvents.collectAsStateWithLifecycle().value
-    val nightWakeups by vm.nightWakeups.collectAsStateWithLifecycle()
     val membership by vm.membership.collectAsStateWithLifecycle()
     val syncStatus by vm.syncStatus.collectAsStateWithLifecycle()
     val pendingCount by vm.pendingCount.collectAsStateWithLifecycle()
@@ -207,9 +206,6 @@ internal fun SleepScreen(
                         { editing = it },
                         liveDuration = true,
                     )
-                }
-                item {
-                    NightWakeupsCard(currentNight(now, zone), nightWakeups, vm::adjustNightWakeups)
                 }
                 item {
                     NextSleepCard(

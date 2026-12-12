@@ -148,7 +148,7 @@ object SleepPredictor {
         if (model == 1)
             return weightedMedian(
                 train.map {
-                    val similarity = exp(2.0 * (it.features[1] * x[1] + it.features[2] * x[2] - 1))
+                    val similarity = exp(12.0 * (it.features[1] * x[1] + it.features[2] * x[2] - 1))
                     it.minutes to weight(it, at) * similarity
                 }
             )
@@ -236,8 +236,31 @@ object SleepPredictor {
                 !alreadyHadOvernight &&
                 bedtime != null &&
                 (nightMinute(active.startedAt) >= bedtime - 30 || continuedIntoBedtime)
+        // The 18:00 boundary should not turn a late nap into an overnight
+        // prediction when the family's usual bedtime is still well ahead.
+        val beforeBedtime =
+            night &&
+                !alreadyHadOvernight &&
+                !firstOvernight &&
+                overnight.size >= 3 &&
+                bedtime != null &&
+                nightMinute(active.startedAt) < bedtime - 60
+        val reference =
+            when {
+                firstOvernight -> overnight
+                beforeBedtime ->
+                    completed
+                        .filter {
+                            it.startedAt >= active.startedAt - 28 * DAY &&
+                                it.endedAt!! <= active.startedAt &&
+                                it.endedAt - it.startedAt < 180 * MINUTE &&
+                                Instant.ofEpochMilli(it.startedAt).atZone(zone).hour >= 15
+                        }
+                        .ifEmpty { history }
+                else -> history
+            }
         val candidates =
-            (if (firstOvernight) overnight else history).mapNotNull {
+            reference.mapNotNull {
                 val time = Instant.ofEpochMilli(it.startedAt).atZone(zone).toLocalTime()
                 val otherAngle = (time.hour + time.minute / 60.0) * PI / 12
                 val similarity = exp(2.0 * (cos(angle - otherAngle) - 1))
@@ -399,9 +422,9 @@ object SleepPredictor {
         val latest = completed.lastOrNull() ?: return SleepPrediction(null, emptyList(), conflicts)
         val wake = latest.endedAt!!
         val matched = samples.filter { it.phase == phase(wake, rhythmZone) }
-        val pool =
-            if (matched.size >= 3) matched
-            else samples.filter { (it.phase == 2) == (phase(wake, rhythmZone) == 2) }
+        val compatible = samples.filter { (it.phase == 2) == (phase(wake, rhythmZone) == 2) }
+        val denseDay = phase(wake, rhythmZone) != 2 && compatible.size >= 38 && matched.size >= 3
+        val pool = if (denseDay || matched.size < 3) compatible else matched
         val borrowedContext = matched.size < 3
         if (pool.isEmpty()) return SleepPrediction(null, emptyList(), conflicts)
         val x = features(wake, latest, completed, rhythmZone)
@@ -416,7 +439,7 @@ object SleepPredictor {
         fun mae(model: Int) =
             errors[model].takeIf { it.isNotEmpty() }?.average() ?: Double.POSITIVE_INFINITY
         var selected = 0
-        if (errors[1].size >= 8 && mae(1) < mae(0) * 0.95) selected = 1
+        if (errors[1].size >= 8 && mae(1) < mae(0) * (if (denseDay) 1.05 else 0.95)) selected = 1
         if (pool.size >= 38 && mae(2) < mae(selected) * 0.90) selected = 2
         val estimate = predict(pool, x, now, selected)
         val residuals = errors[selected].sorted()

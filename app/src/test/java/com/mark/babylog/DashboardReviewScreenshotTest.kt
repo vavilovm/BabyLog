@@ -101,11 +101,6 @@ class DashboardReviewScreenshotTest {
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 SleepStatusCard(active, now - 5_400_000, now, zone, {}, {}, {})
-                                NightWakeupsCard(
-                                    currentNight(now, zone),
-                                    mapOf(currentNight(now, zone).toEpochDay() to 2),
-                                ) { _, _ ->
-                                }
                                 NextSleepCard(next, sleeping, now, zone, current)
                                 Text("Ритм сна", style = MaterialTheme.typography.titleLarge)
                                 SleepChart(

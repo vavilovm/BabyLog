@@ -18,7 +18,9 @@ Resolution is a deterministic read projection shared by the screen, widgets and
 notifications. Original records remain in local and remote storage so a late
 offline wake can still move the end earlier. Finishing, editing or deleting a
 merged session updates every source record through the existing sync outbox.
-No backend deployment or database migration is required.
+When two devices stop the same timer, the backend merges tagged wake taps
+using the earliest end and highest update timestamp. Manual corrections remain
+ordinary edits. Both devices need to mark their taps for this rule to apply.
 
 ## Evidence and limits
 
@@ -52,8 +54,12 @@ sleep problems. It does not use an LLM or send sleep records to an AI service.
   preceding sleep duration, number of earlier sleeps that day, and prior 24-hour
   recorded sleep. Those features use only information available at the forecast.
 - Regression requires 30 earlier intervals to train and eight later observations
-  for comparison. Select time-of-day only with at least 5% lower mean absolute
-  error; select regression with at least 10% improvement. Otherwise retain the
+  for comparison. With at least 38 daytime and evening intervals and three
+  in the current phase, pool the two phases and prefer the time-of-day median
+  when its error is within 5% of the pooled median. Circular weights fall to
+  about half at a time difference of 80 minutes. For smaller or overnight
+  histories require 5% lower mean absolute error to select time-of-day.
+  Select regression with at least 10% improvement. Otherwise retain the
   simpler model. These are conservative engineering defaults, not clinical rules.
 - Derive the nominal 80% range from chronological absolute forecast errors after
   ten evaluations. Coverage is evaluated using only preceding errors to set each
@@ -92,7 +98,10 @@ no invented duration. The active session never trains its own estimate.
 For night sleeps, learn the personal bedtime and morning wake from longer sleeps
 (at least three hours). A first sleep starting at or after the usual bedtime uses
 that overnight history even if short evening sleeps are more numerous. An earlier
-evening sleep can switch to that pattern once it continues into the learned
+evening sleep starting more than an hour before that bedtime first uses
+short afternoon and evening sleeps from 15:00 onward when available, once
+three overnight observations exist. It can switch to the overnight pattern
+once it continues into the learned
 bedtime and outlasts typical short episodes. A completed overnight sleep in the
 same noon-to-noon night keeps later returns to sleep in the short-episode context.
 Overnight wake estimates use historical morning wake times on the rhythm clock, so a later

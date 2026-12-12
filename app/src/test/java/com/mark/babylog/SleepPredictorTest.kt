@@ -150,6 +150,48 @@ class SleepPredictorTest {
     }
 
     @Test
+    fun denseHistoryDistinguishesMorningFromAfternoonWakeIntervals() {
+        val records =
+            (0 until 16).flatMap { day ->
+                val start = base + day * 86_400_000L
+                listOf(
+                    session(start),
+                    session(start + 135 * minute),
+                    session(start + 330 * minute),
+                    session(start + 525 * minute),
+                )
+            }
+        val today = base + 16 * 86_400_000L
+        val morning = records + session(today)
+        val afternoon = morning + session(today + 135 * minute) + session(today + 330 * minute)
+        fun interval(events: List<BabyEvent>): Long {
+            val wake = events.last().endedAt!!
+            return (SleepPredictor.calculate(events, wake, zone).next!!.expected - wake) / minute
+        }
+        assertEquals(75L, interval(morning))
+        assertEquals(135L, interval(afternoon))
+    }
+
+    @Test
+    fun lateNapUsesAfternoonHistoryEvenWhenEveryPriorNightStartWasOvernight() {
+        val start = base + 10 * 86_400_000L + 11 * 60 * minute
+        val history =
+            (1..7).flatMap { day ->
+                val evening = start - day * 86_400_000L
+                listOf(session(evening - 60 * minute, 35), session(evening + 180 * minute, 600))
+            }
+        val events = history + session(start).copy(endedAt = null)
+        assertEquals(
+            start + 35 * minute,
+            SleepPredictor.calculate(events, start, zone).current!!.expectedWake,
+        )
+        assertEquals(
+            start + 780 * minute,
+            SleepPredictor.calculate(events, start + 210 * minute, zone).current!!.expectedWake,
+        )
+    }
+
+    @Test
     fun ongoingNapUsesDaytimeDurationsAndShowsWakeWindow() {
         val start = base + 10 * 86_400_000L
         val active = session(start).copy(endedAt = null)

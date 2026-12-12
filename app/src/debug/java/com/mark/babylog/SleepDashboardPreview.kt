@@ -33,8 +33,6 @@ private fun DashboardCardsPreview(sleeping: Boolean) {
         Surface(color = MaterialTheme.colorScheme.background) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SleepStatusCard(active, start, now, zone, {}, {}, {})
-                val night = currentNight(now, zone)
-                NightWakeupsCard(night, mapOf(night.toEpochDay() to 2)) { _, _ -> }
             }
         }
     }

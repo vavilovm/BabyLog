@@ -30,7 +30,9 @@ internal fun shareWindow(events: List<BabyEvent>, days: Int?, now: Instant): Lis
         days?.let { now.minus(it.toLong(), java.time.temporal.ChronoUnit.DAYS).toEpochMilli() }
             ?: Long.MIN_VALUE
     return events.filter {
-        it.startedAt <= now.toEpochMilli() && (it.endedAt ?: it.startedAt) >= start
+        it.type == com.mark.babylog.data.EventType.SLEEP &&
+            it.startedAt <= now.toEpochMilli() &&
+            (it.endedAt ?: it.startedAt) >= start
     }
 }
 
@@ -101,13 +103,11 @@ internal fun ShareSleepDialog(
     profile: BabyProfile?,
     zone: ZoneId,
     onDismiss: () -> Unit,
-    onRawExport: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var days by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Int?>(null) }
     var question by remember { mutableStateOf("") }
-    var rawConfirm by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val now = remember { Instant.now() }
     val report =
@@ -138,10 +138,11 @@ internal fun ShareSleepDialog(
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp)
+            Modifier.safeDrawingPadding()
+                .imePadding()
+                .padding(8.dp)
                 .widthIn(max = 680.dp)
-                .heightIn(max = 900.dp),
+                .fillMaxSize(),
             shape = MaterialTheme.shapes.extraLarge,
         ) {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -158,7 +159,7 @@ internal fun ShareSleepDialog(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(
-                        "Выберите ChatGPT или другое приложение после просмотра. В сводке нет имён, даты рождения и заметок. Ваш вопрос передаётся как есть."
+                        "В сводке для ИИ нет имён, даты рождения и заметок. Вопрос передаётся как есть."
                     )
                     Row(
                         Modifier.horizontalScroll(rememberScrollState()),
@@ -178,27 +179,16 @@ internal fun ShareSleepDialog(
                         label = { Text("Вопрос (необязательно)") },
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                launcher.launch(
-                                    if (days == null) "sleep-all.csv" else "sleep-$days-days.csv"
-                                )
-                            }
-                        ) {
-                            Text("Сон CSV")
-                        }
-                        OutlinedButton(onClick = { rawConfirm = true }) { Text("Полный CSV…") }
-                    }
                     Text("Предпросмотр", style = MaterialTheme.typography.titleMedium)
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = MaterialTheme.shapes.medium,
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            preview.lineSequence().chunked(80).forEach { lines ->
+                            preview.lineSequence().take(81).toList().let { lines ->
                                 Text(
-                                    lines.joinToString("\n"),
+                                    lines.take(80).joinToString("\n") +
+                                        if (lines.size > 80) "\n… Показаны первые 80 строк" else "",
                                     style = MaterialTheme.typography.bodyMedium,
                                 )
                             }
@@ -206,7 +196,7 @@ internal fun ShareSleepDialog(
                     }
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
-                HorizontalDivider(Modifier.padding(vertical = 12.dp))
+                HorizontalDivider(Modifier.padding(vertical = 4.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!asFile)
                         OutlinedButton(
@@ -218,10 +208,11 @@ internal fun ShareSleepDialog(
                                     .setPrimaryClip(clip)
                             },
                             modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(6.dp),
                         ) {
                             Text("Копировать")
                         }
-                    Button(
+                    OutlinedButton(
                         enabled = !sharing,
                         onClick = {
                             sharing = true
@@ -265,32 +256,22 @@ internal fun ShareSleepDialog(
                             }
                         },
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(6.dp),
                     ) {
                         Text(if (asFile) "Поделиться файлом .txt" else "Поделиться")
                     }
                 }
+                Button(
+                    onClick = {
+                        launcher.launch(
+                            if (days == null) "sleep-all.csv" else "sleep-$days-days.csv"
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Сохранить CSV")
+                }
             }
         }
     }
-    if (rawConfirm)
-        AlertDialog(
-            onDismissRequest = { rawConfirm = false },
-            title = { Text("Экспорт полного журнала?") },
-            text = {
-                Text(
-                    "Включает всю исходную историю сна и кормлений, в том числе повторные отметки."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        rawConfirm = false
-                        onRawExport()
-                    }
-                ) {
-                    Text("Продолжить")
-                }
-            },
-            dismissButton = { TextButton(onClick = { rawConfirm = false }) { Text("Отмена") } },
-        )
 }

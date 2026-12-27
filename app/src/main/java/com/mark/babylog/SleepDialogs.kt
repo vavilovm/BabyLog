@@ -27,9 +27,6 @@ internal fun ProfileDialog(
 ) {
     val context = LocalContext.current
     var name by rememberSaveable { mutableStateOf(context.journal.getString("name", "").orEmpty()) }
-    var wake by rememberSaveable {
-        mutableStateOf(context.journal.getString("wake", "Проснулась").orEmpty())
-    }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var birthday by remember(profile) { mutableStateOf(profile?.birthday?.let(LocalDate::parse)) }
     var due by remember(profile) { mutableStateOf(profile?.dueDate?.let(LocalDate::parse)) }
@@ -77,16 +74,6 @@ internal fun ProfileDialog(
                     Text(if (advanced) "Скрыть дополнительные настройки" else "Дополнительно")
                 }
                 if (advanced) {
-                    Text("Кнопка пробуждения на главном экране")
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        listOf("Проснулась", "Проснулся", "Конец сна").forEach { label ->
-                            FilterChip(
-                                selected = wake == label,
-                                onClick = { wake = label },
-                                label = { Text(label) },
-                            )
-                        }
-                    }
                     Text(
                         "Если ребёнок родился раньше срока, можно указать предполагаемую дату родов.",
                         style = MaterialTheme.typography.bodySmall,
@@ -120,11 +107,7 @@ internal fun ProfileDialog(
             Button(
                 enabled = birthday != null && (due == null || due!! >= birthday!!) && validZone,
                 onClick = {
-                    context.journal
-                        .edit()
-                        .putString("name", name.trim())
-                        .putString("wake", wake)
-                        .apply()
+                    context.journal.edit().putString("name", name.trim()).apply()
                     onSave(birthday.toString(), due?.toString(), rhythmZone)
                 },
             ) {

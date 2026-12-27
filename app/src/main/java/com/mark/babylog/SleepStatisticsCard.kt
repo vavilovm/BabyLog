@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -53,14 +52,6 @@ private fun statDuration(ms: Long): String {
 internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
     val calendarToday = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     val today = currentSleepDate(sessions, now, zone)
-    val context = LocalContext.current
-    val prefs =
-        remember(context) {
-            context.getSharedPreferences("sleep_statistics", android.content.Context.MODE_PRIVATE)
-        }
-    var incompleteDays by remember {
-        mutableStateOf(prefs.getStringSet("incomplete_days", emptySet())?.toSet().orEmpty())
-    }
     val history =
         remember(sessions, now, zone, today) {
             (14 downTo 0).map {
@@ -85,13 +76,8 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
         selectedDate = chosen.day.plusWeeks((offset - next).toLong()).toString()
         weekOffset = next
     }
-    val average =
-        sleepPeriodAverage(
-            history.drop(7).dropLast(1).filterNot { it.day.toString() in incompleteDays },
-            today,
-        )
-    val previous =
-        sleepPeriodAverage(history.take(7).filterNot { it.day.toString() in incompleteDays }, today)
+    val average = sleepPeriodAverage(history.drop(7).dropLast(1), today)
+    val previous = sleepPeriodAverage(history.take(7), today)
     val dayColor = MaterialTheme.colorScheme.primary
     val nightColor = MaterialTheme.colorScheme.tertiary
     var definitions by remember { mutableStateOf(false) }
@@ -245,19 +231,6 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
                 }
             }
             SleepDayDetails(chosen, calendarToday)
-            val chosenKey = chosen.day.toString()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = chosenKey in incompleteDays,
-                    onCheckedChange = { checked ->
-                        incompleteDays =
-                            if (checked) incompleteDays + chosenKey else incompleteDays - chosenKey
-                        prefs.edit().putStringSet("incomplete_days", incompleteDays).apply()
-                    },
-                    modifier = Modifier.testTag("sleep-day-incomplete-toggle"),
-                )
-                Text("День записан не полностью", style = MaterialTheme.typography.bodySmall)
-            }
             average?.let {
                 HorizontalDivider()
                 Text("В среднем за день", style = MaterialTheme.typography.titleMedium)
@@ -286,7 +259,7 @@ internal fun SleepTotals(sessions: List<BabyEvent>, now: Long, zone: ZoneId) {
                     usualSleepTimes(
                         sessions.filter { event ->
                             val date = sleepDate(event.startedAt, zone)
-                            date >= cutoff && date < today && date.toString() !in incompleteDays
+                            date >= cutoff && date < today
                         },
                         now,
                         zone,

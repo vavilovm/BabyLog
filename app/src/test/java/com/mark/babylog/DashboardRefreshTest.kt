@@ -39,6 +39,40 @@ class DashboardRefreshTest {
     }
 
     @Test
+    fun wakingMakesTheFinishedSleepEditable() {
+        val sleep =
+            BabyEvent(
+                type = EventType.SLEEP,
+                detail = "",
+                startedAt = now - 3600000,
+                sleepRecordVersion = 1,
+            )
+        val finished = sleep.copy(endedAt = now)
+        var edited: BabyEvent? = null
+        compose.setContent {
+            var sleeping by remember { mutableStateOf(true) }
+            BabyTheme {
+                SleepStatusCard(
+                    if (sleeping) sleep else null,
+                    if (sleeping) null else now,
+                    now,
+                    zone,
+                    {},
+                    { sleeping = false },
+                    { edited = it },
+                    lastSleep = if (sleeping) null else finished,
+                    awakeToday = 7200000L,
+                )
+            }
+        }
+        compose.onNodeWithText("Бодрствование за день · 2 ч 0 мин").assertIsDisplayed()
+        compose.onNodeWithText("Изменить последний сон").assertDoesNotExist()
+        compose.onNodeWithText("Завершить сон").performClick()
+        compose.onNodeWithText("Изменить последний сон").performClick()
+        assertEquals(finished, edited)
+    }
+
+    @Test
     fun secondUpdatesDoNotRemeasureChartAndMinuteUpdatesMoveMarker() {
         val second = mutableIntStateOf(0)
         val liveClock = mutableLongStateOf(now)

@@ -97,7 +97,8 @@ internal fun SleepScreen(
     }
     val displayNow = now / 60_000 * 60_000
     val active = sessions.firstOrNull { it.endedAt == null }
-    val lastWake = sessions.lastOrNull { it.endedAt != null }?.endedAt
+    val lastSleep = sessions.lastOrNull { it.endedAt != null }
+    val lastWake = lastSleep?.endedAt
     var expandedChart by rememberSaveable { mutableStateOf(false) }
     var days by rememberSaveable { mutableIntStateOf(7) }
     var settings by remember { mutableStateOf(false) }
@@ -117,9 +118,6 @@ internal fun SleepScreen(
     var backup by rememberSaveable { mutableStateOf(false) }
     var earlier by remember(active?.remoteId) { mutableStateOf(false) }
     var name by remember { mutableStateOf(context.journal.getString("name", "").orEmpty()) }
-    var wakeLabel by remember {
-        mutableStateOf(context.journal.getString("wake", "Проснулась").orEmpty())
-    }
     var noteRevision by remember { mutableIntStateOf(0) }
     var skipped by remember { mutableStateOf(context.journal.getBoolean("skip", false)) }
     val saving by vm.saving.collectAsStateWithLifecycle()
@@ -274,7 +272,19 @@ internal fun SleepScreen(
                             true,
                             { earlier = true },
                             !saving,
-                            wakeLabel,
+                            lastSleep = lastSleep,
+                            awakeToday =
+                                remember(sessions, displayNow, zone) {
+                                    if (sessions.isEmpty()) null
+                                    else
+                                        sleepDayStatistics(
+                                                sessions,
+                                                currentSleepDate(sessions, now, zone),
+                                                now,
+                                                zone,
+                                            )
+                                            .awakeMs
+                                },
                         )
                     }
                     item {
@@ -298,15 +308,6 @@ internal fun SleepScreen(
                             prediction.current,
                         )
                     }
-                    if (
-                        active != null &&
-                            prediction.current?.let { now > it.latestWake + 30 * 60_000L } == true
-                    )
-                        item {
-                            OutlinedButton(onClick = { editing = active }) {
-                                Text("Всё ещё спит? Проверить время")
-                            }
-                        }
                     item {
                         HorizontalDivider()
                         DayOverview(
@@ -366,9 +367,8 @@ internal fun SleepScreen(
                             dismissSignal = dismissChart,
                         )
                     }
-                    item { ForecastHistory(sessions, zone) }
                     item { SleepTotals(sessions, displayNow, zone) }
-                    item { SleepMonth(sessions, displayNow, zone) }
+                    item { ForecastHistory(sessions, zone) }
                 }
                 if (tab == 2) {
                     item {
@@ -435,7 +435,6 @@ internal fun SleepScreen(
             onSave = { birth, due, rhythmZone ->
                 vm.saveProfile(birth, due, rhythmZone) {
                     name = context.journal.getString("name", "").orEmpty()
-                    wakeLabel = context.journal.getString("wake", "Проснулась").orEmpty()
                     settings = false
                 }
             },
@@ -472,8 +471,7 @@ internal fun SleepScreen(
                 }
             }
         }
-    if (sharing)
-        ShareSleepDialog(events, profile, zone, { sharing = false }, { vm.shareCsv(context) })
+    if (sharing) ShareSleepDialog(events, profile, zone) { sharing = false }
     if (backup) BackupDialog { backup = false }
     if (earlier)
         key(active?.remoteId) {

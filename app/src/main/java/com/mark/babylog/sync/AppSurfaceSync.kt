@@ -198,7 +198,7 @@ object AppSurfaceSync {
                     setChronometer(
                         R.id.sleep_notification_timer,
                         feedingChronometerBase(current, now, elapsedRealtimeNow),
-                        if (active != null) "Спит · %s" else "Бодрствует · %s",
+                        if (active != null) "%s · спит" else "%s · бодрствует",
                         true,
                     )
                 if (showAction) {

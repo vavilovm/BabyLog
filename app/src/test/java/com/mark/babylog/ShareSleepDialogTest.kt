@@ -77,6 +77,7 @@ class ShareSleepDialogTest {
                 endedAt = start + 3_600_000,
             )
         val events = listOf(old)
+        assertEquals(events, shareWindow(events + old.copy(type = EventType.FEEDING), null, now))
         val text = sleepAiText(events, null, zone, null, "", now)
         assertTrue(text.contains("01.08.2025 12:00"))
         assertFalse(text.contains("sensitive"))

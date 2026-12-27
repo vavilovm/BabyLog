@@ -58,9 +58,10 @@ class StartupTest {
         compose.onNodeWithText("Всё время").assertIsSelected()
         compose.onNodeWithText("14 дней").performScrollTo().performClick()
         compose.onNodeWithText("Сон за последние 14 дн.", substring = true).assertExists()
-        compose.onNodeWithText("Полный CSV…").performScrollTo().performClick()
-        compose.onNodeWithText("Экспорт полного журнала?").assertExists()
-        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithText("Полный CSV…").assertDoesNotExist()
+        compose.onNodeWithText("Сохранить CSV").assertIsDisplayed()
+        compose.onNodeWithText("Копировать").assertIsDisplayed()
+        compose.onNodeWithText("Поделиться").assertIsDisplayed()
         compose.onNodeWithText("Закрыть").performClick()
         compose.onNodeWithText("Ритм").performClick()
         compose.waitUntil(5_000) {

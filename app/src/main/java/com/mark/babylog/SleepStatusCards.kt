@@ -65,7 +65,8 @@ internal fun SleepStatusCard(
     liveDuration: Boolean = false,
     onEarlier: (() -> Unit)? = null,
     enabled: Boolean = true,
-    wakeLabel: String = "Проснулась",
+    lastSleep: BabyEvent? = null,
+    awakeToday: Long? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val sleeping = active != null
@@ -117,6 +118,12 @@ internal fun SleepStatusCard(
                         if (sleeping) colors.primaryContainer else colors.secondaryContainer,
                     )
             }
+            awakeToday?.let {
+                Text(
+                    "Бодрствование за день · ${duration(it)}",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
             Spacer(Modifier.height(10.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -134,15 +141,21 @@ internal fun SleepStatusCard(
                     contentPadding = PaddingValues(10.dp),
                 ) {
                     Text(
-                        if (sleeping) wakeLabel else "Начать сон",
+                        if (sleeping) "Завершить сон" else "Начать сон",
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }
-                if (onEarlier != null)
+                if (!sleeping && onEarlier != null)
                     TextButton(onClick = onEarlier, enabled = enabled) {
-                        Text("Раньше…", color = ink)
+                        Text("Уснула раньше", color = ink)
                     }
             }
+            if (!sleeping && lastSleep != null)
+                TextButton(onClick = { onEdit(lastSleep) }, enabled = enabled) {
+                    Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Изменить последний сон", color = ink)
+                }
         }
     }
 }
@@ -235,65 +248,36 @@ internal fun NextSleepCard(
     val earliest = if (sleeping) current?.earliestWake else estimate?.earliest
     val latest = if (sleeping) current?.latestWake else estimate?.latest
     val adjusted = if (sleeping) current?.adjustedForElapsed else estimate?.adjustedForElapsed
-    var details by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (sleeping) "Пробуждение" else "Следующий сон",
-                    style = MaterialTheme.typography.titleSmall,
-                )
-                Text(
-                    when {
-                        expected == null || earliest == null || latest == null -> "Пока мало данных"
-                        now > latest -> "Окно прогноза прошло"
-                        else -> "${wakeClock(earliest,now,zone)} – ${wakeClock(latest,now,zone)}"
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            if (expected != null) TextButton(onClick = { details = true }) { Text("Почему?") }
-        }
         Text(
-            when {
-                expected == null || latest == null ->
-                    "Отмечайте начало и конец сна, чтобы появился прогноз."
-                now > latest ->
-                    if (sleeping) "Сон продолжается" else "Проверьте время последнего пробуждения"
-                expected <= now -> "В ближайшее время"
-                else -> "Около ${wakeClock(expected,now,zone)} · через ${duration(expected-now)}"
-            } +
-                when {
-                    adjusted == true -> " · уточнено"
-                    !sleeping && estimate?.preliminary == true -> " · предварительно"
-                    else -> ""
-                },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            if (sleeping) "Пробуждение" else "Следующий сон",
+            style = MaterialTheme.typography.titleSmall,
         )
+        if (expected == null || earliest == null || latest == null) {
+            Text("Пока мало данных")
+        } else if (now > latest) {
+            Text("Окно прогноза прошло")
+        } else {
+            val remaining =
+                if (expected <= now) "в ближайшее время" else "через ${duration(expected - now)}"
+            Text(
+                "${wakeClock(expected, now, zone)} · $remaining",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                "${wakeClock(earliest,now,zone)} – ${wakeClock(latest,now,zone)}" +
+                    when {
+                        adjusted == true -> " · уточнено"
+                        !sleeping && estimate?.preliminary == true -> " · предварительно"
+                        else -> ""
+                    },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
-    if (details)
-        AlertDialog(
-            onDismissRequest = { details = false },
-            title = { Text("Как получен прогноз") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(predictionExplanation(estimate, current, sleeping))
-                    if (!sleeping && estimate != null) {
-                        estimate.medianErrorMinutes?.let {
-                            Text("Типичная ошибка на прошлых записях · ${it.toInt()} мин")
-                        }
-                        estimate.coverage?.let {
-                            Text("В интервал попало ${(it*100).toInt()}% прошлых наблюдений")
-                        }
-                    }
-                    Text("Это ориентир по вашим записям. Режим может меняться.")
-                }
-            },
-            confirmButton = { TextButton(onClick = { details = false }) { Text("Понятно") } },
-        )
 }
 
 @Composable
